@@ -436,6 +436,16 @@ else:
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
+            
+            # --- TEST QUIRÚRGICO TEMPORAL DE EPS ---
+            with st.expander("🔬 Diagnóstico EPS en Vivo (Temporal)", expanded=True):
+                import yfinance as yf
+                st.write("**Registros en `df_eps`:**", len(df_e))
+                for t_test in st.session_state.tickers[:3]:
+                    q_test = yf.Ticker(t_test).quarterly_financials
+                    filas_eps = [idx for idx in q_test.index if "EPS" in str(idx).upper() or "NET INCOME" in str(idx).upper()] if q_test is not None and not q_test.empty else []
+                    st.write(f"**{t_test}** → Filas disponibles:", filas_eps)
+
             if df_r:
                 st.subheader("Ingresos (Total Revenue)")
                 df_rev_pd = pd.DataFrame(df_r).set_index("Ticker")
