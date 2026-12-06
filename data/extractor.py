@@ -14,7 +14,7 @@ def _buscar_fila(df, candidatos):
     return None
 
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers):
+def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -116,6 +116,8 @@ def descargar_datos_mercado(lista_tickers):
         per_val = info.get('trailingPE')
         if per_val is None and eps_ttm and eps_ttm > 0:
             per_val = p_actual / eps_ttm
+        if per_val is None and ni_ttm and ni_ttm > 0 and shares and shares > 0:
+            per_val = (shares * p_actual) / ni_ttm
 
         margen_neto = info.get('profitMargins')
         if margen_neto is None and ni_ttm is not None and rev_ttm and rev_ttm > 0:
@@ -214,13 +216,19 @@ def descargar_datos_mercado(lista_tickers):
                     fila_r["Tendencia"] = icon_r
                     datos_revenue.append(fila_r)
 
-                et_e = "Basic EPS" if "Basic EPS" in df_q.index else "BasicEps" if "BasicEps" in df_q.index else None
-                if et_e:
-                    eps_s = df_q.loc[et_e].head(5).iloc[::-1]
+                # Extracción de EPS con respaldo automático desde Net Income / Acciones
+                eps_s = _buscar_fila(df_q, ["Basic EPS", "Diluted EPS", "BasicEps"])
+                if eps_s is None and ni_s_ttm is not None:
+                    acciones_ref = shares or (info.get('sharesOutstanding'))
+                    if acciones_ref and acciones_ref > 0:
+                        eps_s = ni_s_ttm / acciones_ref
+
+                if eps_s is not None and not eps_s.empty:
+                    eps_s = eps_s.head(5).iloc[::-1]
                     fila_e = {"Ticker": ticker}
                     for i, v in enumerate(eps_s):
                         if i < len(fechas_headers): fila_e[fechas_headers[i]] = v
-                    if len(eps_s) == 5:
+                    if len(eps_s) == 5 and eps_s.iloc[0] != 0:
                         e_growth = (eps_s.iloc[-1] - eps_s.iloc[0]) / abs(eps_s.iloc[0])
                         icon_e = '<span style="color:#2ecca6;">▲</span>' if e_growth > 0.05 else '<span style="color:#ff6b6b;">▼</span>' if e_growth < -0.05 else '<span style="color:#ffd54f;">●</span>'
                     fila_e["Tendencia"] = icon_e
