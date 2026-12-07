@@ -380,7 +380,7 @@ else:
             df_val = dft.loc[filas_reales]
             h1 = '<div class="table-container"><table class="custom-table"><tr><th>Indicador</th>'
             for col in df_val.columns:
-                logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
+                logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display='none'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                 h1 += f'<th>{logo_html}{col}</th>'
             h1 += '</tr>'
             for idx in df_val.index:
@@ -416,7 +416,7 @@ else:
             for col in df_comp.columns:
                 if col == "REFERENCIA": h2 += f'<th>{col}</th>'
                 else:
-                    logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
+                    logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display='none'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                     h2 += f'<th>{logo_html}{col}</th>'
             h2 += '</tr>'
             for idx in df_comp.index:
@@ -442,13 +442,6 @@ else:
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
-            with st.expander("🔬 Diagnóstico Ingresos (Temporal)", expanded=True):
-                import yfinance as yf
-                st.write("**Registros en `df_rev`:**", len(df_r))
-                for t_test in st.session_state.tickers[:2]:
-                    q_test = yf.Ticker(t_test).quarterly_financials
-                    filas_rev = [idx for idx in q_test.index if "REV" in str(idx).upper() or "SALES" in str(idx).upper() or "INCOME" in str(idx).upper()] if q_test is not None and not q_test.empty else []
-                    st.write(f"**{t_test}** → Filas disponibles:", filas_rev[:8])
             if df_r:
                 st.subheader("Ingresos (Total Revenue)")
                 df_rev_pd = pd.DataFrame(df_r).set_index("Ticker")
@@ -456,7 +449,7 @@ else:
                 for c in df_rev_pd.columns: h3 += f'<th>{c}</th>'
                 h3 += '</tr>'
                 for t_idx in df_rev_pd.index:
-                    logo_html = f'<img src="{st.session_state.analisis[t_idx]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if t_idx in st.session_state.analisis and st.session_state.analisis[t_idx].get("logo_url") else ''
+                    logo_html = f'<img src="{st.session_state.analisis[t_idx]["logo_url"]}" class="company-logo" onerror="this.style.display='none'">' if t_idx in st.session_state.analisis and st.session_state.analisis[t_idx].get("logo_url") else ''
                     h3 += f'<tr><td class="col-header">{logo_html}{t_idx}</td>'
                     for c in df_rev_pd.columns:
                         val = df_rev_pd.loc[t_idx, c]
@@ -479,7 +472,7 @@ else:
                 for c in df_eps_pd.columns: h4 += f'<th>{c}</th>'
                 h4 += '</tr>'
                 for t_idx in df_eps_pd.index:
-                    logo_html = f'<img src="{st.session_state.analisis[t_idx]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if t_idx in st.session_state.analisis and st.session_state.analisis[t_idx].get("logo_url") else ''
+                    logo_html = f'<img src="{st.session_state.analisis[t_idx]["logo_url"]}" class="company-logo" onerror="this.style.display='none'">' if t_idx in st.session_state.analisis and st.session_state.analisis[t_idx].get("logo_url") else ''
                     h4 += f'<tr><td class="col-header">{logo_html}{t_idx}</td>'
                     for c in df_eps_pd.columns:
                         val = df_eps_pd.loc[t_idx, c]
@@ -499,7 +492,7 @@ else:
             if not df_tec.empty:
                 h6 = '<div class="table-container"><table class="custom-table"><tr><th>Indicador Técnico</th>'
                 for col in df_tec.columns:
-                    logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
+                    logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display='none'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                     h6 += f'<th>{logo_html}{col}</th>'
                 h6 += '</tr>'
                 for idx in df_tec.index:
@@ -541,7 +534,7 @@ else:
 
                     col_box, col_text = st.columns([1.1, 3.9])
                     with col_box:
-                        logo_html = f'<img src="{ana[ticker]["logo_url"]}" class="top10-logo" onerror="this.style.display=\'none\'">' if ticker in ana and ana[ticker].get("logo_url") else ''
+                        logo_html = f'<img src="{ana[ticker]["logo_url"]}" class="top10-logo" onerror="this.style.display='none'">' if ticker in ana and ana[ticker].get("logo_url") else ''
                         moat_label = moat_info.get("moat", "Moderado")
                         moat_color = "#2ecca6" if "Fuerte" in moat_label else "#ffd54f" if "Moderado" in moat_label else "#ff6b6b"
                         st.markdown((
