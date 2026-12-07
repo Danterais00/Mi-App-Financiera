@@ -8,6 +8,7 @@ from streamlit_option_menu import option_menu
 from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
 from data.extractor import descargar_datos_mercado
 from models.calculators import calcular_puntajes
+from data.moat_ia import evaluar_moat_y_riesgos_ia
 from data.news import (
     obtener_macro_argentina, 
     obtener_macro_internacional, 
@@ -19,7 +20,7 @@ from data.news import (
     obtener_eventos_macro_eeuu
 )
 
-APP_VERSION = "v16.1 - Fundamental Research Engine"
+APP_VERSION = "v17.0 - Fundamental Funnel Engine"
 
 inyectar_css()
 
@@ -32,7 +33,7 @@ with st.sidebar:
     st.write("")
     menu_seccion = option_menu(
         menu_title=None,
-        options=["Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 10 Elite", "Noticias de Mercado"],
+        options=["Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite", "Noticias de Mercado"],
         icons=['buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy', 'newspaper'],
         menu_icon="cast", default_index=0,
         styles={
@@ -61,15 +62,15 @@ def corregir_ticker(t): return "BRK-B" if t == "BRKB" else "BRK-A" if t == "BRKA
 
 if btn_analizar and tickers_raw:
     lista_tickers = [corregir_ticker(t.strip().upper()) for t in tickers_raw.split(",") if t.strip()][:30]
-    with st.spinner('Procesando lógica institucional...'):
+    with st.spinner('Procesando lógica institucional y embudo fundamental...'):
         tupla_tickers = tuple(lista_tickers)
         df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tupla_tickers)
         if df_fun is not None:
-            df_total, df_comp, puntos, posibles = calcular_puntajes(df_fun, lista_tickers, modo_estrategia)
+            df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_tickers, modo_estrategia)
             st.session_state.update({
                 "datos_cargados": True, "df_total": df_total, "df_comp": df_comp,
                 "df_rev": df_rev, "df_eps": df_eps, "df_tec": df_tec,
-                "analisis": analisis, "puntos": puntos, "posibles": posibles, 
+                "analisis": analisis, "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo, 
                 "tickers": lista_tickers, "estrategia_cargada": modo_estrategia
             })
             st.rerun()
@@ -82,8 +83,12 @@ if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_c
             fila["Ticker"] = t
             datos_reconstruidos.append(fila)
     if datos_reconstruidos:
-        df_total, df_comp, puntos, posibles = calcular_puntajes(datos_reconstruidos, st.session_state.tickers, modo_estrategia)
-        st.session_state.update({"df_total": df_total, "df_comp": df_comp, "puntos": puntos, "posibles": posibles, "estrategia_cargada": modo_estrategia})
+        df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(datos_reconstruidos, st.session_state.tickers, modo_estrategia)
+        st.session_state.update({
+            "df_total": df_total, "df_comp": df_comp,
+            "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo,
+            "estrategia_cargada": modo_estrategia
+        })
 
 def get_val(df, metric, ticker):
     try:
@@ -507,95 +512,113 @@ else:
                         h6 += f'<td class="{cls}">{v_sh}</td>'
                     h6 += '</tr>'
                 st.markdown(h6 + '</table></div>', unsafe_allow_html=True)
-        elif menu_seccion == "Top 10 Elite":
+        elif menu_seccion == "Top 5 Elite":
             es_agresivo = "Agresivo" in modo_estrategia
-            st.header(f"🏆 Selección Elite: {'Growth (Agresivo)' if es_agresivo else 'Value (Defensivo)'}")
+            st.header(f"🏆 Embudo Fundamental Top 5: {'Crecimiento (Agresivo)' if es_agresivo else 'Fortaleza (Defensivo)'}")
+            st.caption("Filtro secuencial de 3 niveles: 1) Calidad, Caja y Solvencia → 2) Tracción y Valoración DCF → 3) Foso Económico (IA) y Contexto.")
+
+            top5 = st.session_state.get("top5_embudo", [])
+            descartados = st.session_state.get("descartados_embudo", [])
             ana = st.session_state.analisis
-            puntos = st.session_state.puntos
-            posibles = st.session_state.posibles
-            scores = []
-            for t in st.session_state.tickers:
-                if t in ana:
-                    b_val = ana[t].get("beta_val")
-                    u_val = ana[t].get("upside_val")
-                    limite_beta = 1.5 if es_agresivo else 1.0
-                    if b_val is not None and b_val <= limite_beta:
-                        p_f = puntos.get(t, 0)
-                        p_c = (1 if "2ecca6" in ana[t].get("rev_t", "") else 0) + (1 if "2ecca6" in ana[t].get("eps_t", "") else 0)
-                        p_u = 1 if (u_val is not None and u_val > 0) else 0
-                        total = (p_f + p_c + p_u)
-                        scores.append({
-                            "t": t, "total": total, "pf": p_f, "pc": p_c, "b": b_val, "u": u_val,
-                            "m": ana[t].get("net_margin"), "rsi": ana[t].get("rsi_val"), "dsma": ana[t].get("dist_sma"),
-                            "ef": (p_f/posibles[t]*100) if posibles.get(t,0)>0 else 0
-                        })
-            top10 = sorted(scores, key=lambda x: (x['total'], x['ef'], x['pc'], x['m'] if x['m'] else 0), reverse=True)[:10]
-            if not top10: st.warning(f"Ninguna acción cumple el filtro estricto de riesgo de esta estrategia (Beta < {1.5 if es_agresivo else 1.0}).")
+
+            if not top5:
+                st.warning("Ninguna empresa de la cartera superó los filtros eliminatorios de calidad, caja y valoración (Nivel 1 y Nivel 2). Revisa el detalle de descartes abajo.")
             else:
                 st.write("---")
-                for i, s in enumerate(top10):
-                    col_box, col_text = st.columns([1, 4])
-                    ticker = s['t']
+                for i, item in enumerate(top5):
+                    ticker = item["Ticker"]
+                    empresa = item["Empresa"]
+                    d = item["Datos"]
+                    dcf = item["DCF"]
+                    moat_info = evaluar_moat_y_riesgos_ia(ticker, empresa)
+
+                    col_box, col_text = st.columns([1.1, 3.9])
                     with col_box:
-                        logo_html = f'<img src="{st.session_state.analisis[ticker]["logo_url"]}" class="top10-logo" onerror="this.style.display=\'none\'">' if ticker in st.session_state.analisis and st.session_state.analisis[ticker].get("logo_url") else ''
+                        logo_html = f'<img src="{ana[ticker]["logo_url"]}" class="top10-logo" onerror="this.style.display=\'none\'">' if ticker in ana and ana[ticker].get("logo_url") else ''
+                        moat_label = moat_info.get("moat", "Moderado")
+                        moat_color = "#2ecca6" if "Fuerte" in moat_label else "#ffd54f" if "Moderado" in moat_label else "#ff6b6b"
                         st.markdown((
-                            f"<div style='background-color: #12161f; padding: 12px 5px; border-radius: 12px; border: 1px solid #2a2e39; text-align: center; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center;'>"
-                            f"<p style='color:#a3a8b8; margin:0 0 5px 0; font-size: 0.75rem;'>Puesto #{i+1}</p>"
+                            f"<div style='background-color: #12161f; padding: 14px 8px; border-radius: 12px; border: 1px solid #2a2e39; text-align: center;'>"
+                            f"<p style='color:#a3a8b8; margin:0 0 6px 0; font-size: 0.75rem;'>Puesto #{i+1}</p>"
                             f"{logo_html}"
                             f"<h2 style='margin: 4px 0; color:#ffffff; font-size: 1.6rem;'>{ticker}</h2>"
-                            f"<p style='color:#2ecca6; margin:0; font-size: 0.95rem;'><b>{s['total']} Puntos</b></p>"
+                            f"<p style='color:#2ecca6; margin:2px 0; font-size: 1.05rem;'><b>{item['ScoreTotal']} / 100 pts</b></p>"
+                            f"<p style='color:#8ba1b6; margin:4px 0; font-size: 0.72rem;'>N1: {item['ScoreN1']}/40 · N2: {item['ScoreN2']}/40 · N3: {item['ScoreN3']}/20</p>"
+                            f"<span style='display:inline-block; margin-top:6px; background-color:{moat_color}20; color:{moat_color}; padding:3px 10px; border-radius:10px; font-size:0.75rem; font-weight:600;'>Moat: {moat_label}</span>"
                             f"</div>"
                         ), unsafe_allow_html=True)
+
                     with col_text:
-                        roe = get_val(dft, "ROE (%)", ticker); net_margin = get_val(dft, "Margen Neto (%)", ticker)
-                        fwd_pe = get_val(dft, "Forward P/E", ticker); peg = get_val(dft, "PEG Ratio", ticker)
-                        evebitda = get_val(dft, "EV/EBITDA", ticker); div_yield = get_val(dft, "Div Yield (%)", ticker)
-                        payout = get_val(dft, "Payout Ratio (%)", ticker); consenso = get_val(dft, "Consenso (1-5)", ticker)
-                        deuda = get_val(dft, "Debt/Equity", ticker)
-                        if es_agresivo:
-                            fun_parts = []
-                            if roe and roe > 0.15: fun_parts.append(f"ROE sobresaliente del <strong>{roe*100:.1f}%</strong>")
-                            if net_margin and net_margin > 0.10: fun_parts.append(f"márgenes netos del <strong>{net_margin*100:.1f}%</strong>")
-                            if deuda is not None and deuda < 1.0: fun_parts.append(f"deuda controlada (Debt/Equity: <strong>{deuda:.2f}</strong>)")
-                            fun_str = "Excelente eficiencia de capital, con " + " y ".join(fun_parts) + "." if fun_parts else f"Cumple con {s['pf']} métricas institucionales de rentabilidad."
-                        else:
-                            fun_parts = []
-                            if div_yield and div_yield > 0.02:
-                                dy_str = f"rendimiento por dividendo del <strong>{div_yield*100:.1f}%</strong>"
-                                if payout and payout < 0.6: dy_str += f" (seguro, Payout del <strong>{payout*100:.1f}%</strong>)"
-                                fun_parts.append(dy_str)
-                            if roe and roe > 0.10: fun_parts.append(f"sólida rentabilidad (ROE <strong>{roe*100:.1f}%</strong>)")
-                            fun_str = "Destaca por su perfil de valor, ofreciendo " + " y ".join(fun_parts) + "." if fun_parts else f"Cumple con {s['pf']} métricas de solvencia defensiva."
-                        mom_text = "Fuerte impulso alcista tanto en ingresos como en ganancias recientes." if s['pc'] == 2 else "Señales positivas en el crecimiento operativo reciente." if s['pc'] == 1 else "Estabilidad operativa sin un crecimiento expansivo en el corto plazo."
-                        val_parts = [f"Beta: <strong>{s['b']:.2f}</strong>"]
-                        if es_agresivo:
-                            if fwd_pe: val_parts.append(f"Forward P/E: <strong>{fwd_pe:.1f}</strong>")
-                            if peg and peg < 1.5: val_parts.append(f"PEG Ratio excepcional de <strong>{peg:.1f}</strong>")
-                        else:
-                            if evebitda and evebitda < 12: val_parts.append(f"Atractivo EV/EBITDA de <strong>{evebitda:.1f}</strong>")
-                            elif fwd_pe and fwd_pe < 20: val_parts.append(f"Valoración razonable (Forward P/E: <strong>{fwd_pe:.1f}</strong>)")
-                        if s['u'] and s['u'] > 0: val_parts.append(f"Upside analistas: <strong>{s['u']*100:.1f}%</strong>")
-                        if consenso and consenso <= 2.5: val_parts.append(f"Consenso: <strong>Compra ({consenso:.1f}/5)</strong>")
-                        riesgo_str = " | ".join(val_parts) + "."
-                        r, d = s['rsi'], s['dsma']
-                        tec_str = "Faltan datos históricos para emitir juicio técnico."
-                        if r and d:
-                            if r < 30: tec_str = f"🟢 <strong>COMPRA FUERTE:</strong> RSI en <strong>{r:.1f}</strong> indica sobreventa."
-                            elif 0 <= d <= 5: tec_str = f"🟢 <strong>ENTRADA IDEAL:</strong> Rebote inminente sobre media de 200 días."
-                            elif r > 70: tec_str = f"🔴 <strong>PRECAUCIÓN:</strong> RSI en <strong>{r:.1f}</strong> (euforia); alto riesgo de recorte."
-                            elif d < 0: tec_str = f"🟡 <strong>ALERTA BAJISTA:</strong> Cotizando un <strong>{abs(d):.1f}%</strong> por debajo de media móvil de 200."
-                            else: tec_str = f"⚪ <strong>ZONA NEUTRAL:</strong> RSI en <strong>{r:.1f}</strong>, tendencia estable."
-                        
-                        html_text = (
-                            f"<div style='font-size: 0.88rem; line-height: 1.4; color: #cbd5e1; padding: 4px 0;'>"
-                            f"<p style='margin: 0 0 6px 0; color:#ffffff; font-weight: 600; font-size: 0.95rem;'>💡 Racional de Inversión:</p>"
-                            f"<p style='margin: 0 0 4px 0;'><strong>• Fundamental:</strong> {fun_str}</p>"
-                            f"<p style='margin: 0 0 4px 0;'><strong>• Momentum:</strong> {mom_text}</p>"
-                            f"<p style='margin: 0 0 4px 0;'><strong>• Perfil / Valoración:</strong> {riesgo_str}</p>"
-                            f"<p style='margin: 0 0 0 0;'><strong>• Timing Técnico:</strong> {tec_str}</p>"
+                        roic = get_val(dft, "ROIC (%)", ticker)
+                        op_m = get_val(dft, "Operating Margin (%)", ticker)
+                        cc = get_val(dft, "Cash Conversion", ticker)
+                        ic = get_val(dft, "Interest Coverage", ticker)
+                        nd_eb = get_val(dft, "Net Debt / EBITDA", ticker)
+                        rev_c = get_val(dft, "Revenue CAGR (%)", ticker)
+                        eps_c = get_val(dft, "EPS CAGR (%)", ticker)
+                        fcf_y = get_val(dft, "FCF Yield (%)", ticker)
+                        fwd_pe = get_val(dft, "Forward P/E", ticker)
+
+                        n1_parts = []
+                        if roic is not None: n1_parts.append(f"ROIC: <strong>{roic*100:.1f}%</strong> ({d.get('Tendencia ROIC', '-')})")
+                        if op_m is not None: n1_parts.append(f"Margen Op.: <strong>{op_m*100:.1f}%</strong>")
+                        if cc is not None: n1_parts.append(f"Cash Conv.: <strong>{cc:.2f}x</strong>")
+                        if ic is not None: n1_parts.append(f"Int. Cov.: <strong>{ic:.1f}x</strong>")
+                        if nd_eb is not None: n1_parts.append(f"Deuda Neta/EBITDA: <strong>{nd_eb:.2f}x</strong>")
+
+                        n2_parts = []
+                        if rev_c is not None: n2_parts.append(f"Rev CAGR: <strong>{rev_c*100:+.1f}%</strong>")
+                        if eps_c is not None: n2_parts.append(f"EPS CAGR: <strong>{eps_c*100:+.1f}%</strong>")
+                        if fcf_y is not None: n2_parts.append(f"FCF Yield: <strong>{fcf_y*100:.2f}%</strong>")
+                        if fwd_pe is not None: n2_parts.append(f"Forward P/E: <strong>{fwd_pe:.1f}x</strong>")
+                        if dcf:
+                            ms = dcf["margen_seguridad"]
+                            ms_color = "#2ecca6" if ms >= 15 else "#ffd54f" if ms >= 0 else "#ff6b6b"
+                            n2_parts.append(f"DCF Base: <strong>${dcf['base']:,.2f}</strong> (<span style='color:{ms_color}; font-weight:bold;'>Margen Seg.: {ms:+.1f}%</span>)")
+
+                        r_rsi = ana[ticker].get("rsi_val")
+                        d_sma = ana[ticker].get("dist_sma")
+                        tec_str = "Sin datos técnicos suficientes."
+                        if r_rsi and d_sma is not None:
+                            if r_rsi < 30: tec_str = f"🟢 Sobreventa (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
+                            elif r_rsi > 70: tec_str = f"🔴 Sobrecompra (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
+                            else: tec_str = f"⚪ Neutral (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
+
+                        html_ficha = (
+                            f"<div style='font-size: 0.88rem; line-height: 1.5; color: #cbd5e1; padding: 2px 0;'>"
+                            f"<p style='margin: 0 0 6px 0; color:#ffffff; font-weight: 600; font-size: 1.0rem;'>{empresa} — Dictamen Institucional</p>"
+                            f"<p style='margin: 0 0 4px 0;'><strong>• Nivel 1 (Calidad y Solvencia):</strong> {' · '.join(n1_parts) if n1_parts else 'Aprobado.'}</p>"
+                            f"<p style='margin: 0 0 4px 0;'><strong>• Nivel 2 (Tracción y Valoración):</strong> {' · '.join(n2_parts) if n2_parts else 'Aprobado.'}</p>"
+                            f"<p style='margin: 0 0 4px 0;'><strong>• Nivel 3 (Foso y Gestión IA):</strong> {moat_info.get('ventaja', '-')} | <em>Capital:</em> {moat_info.get('capital_allocation', '-')}</p>"
+                            f"<p style='margin: 0 0 4px 0;'><strong>• Riesgos Clave:</strong> {moat_info.get('riesgos', '-')}</p>"
+                            f"<p style='margin: 0;'><strong>• Contexto Técnico:</strong> {tec_str}</p>"
                             f"</div>"
                         )
-                        st.markdown(html_text, unsafe_allow_html=True)
+                        st.markdown(html_ficha, unsafe_allow_html=True)
+
+                        if dcf:
+                            df_dcf_chart = pd.DataFrame([
+                                {"Escenario": "1. Precio Actual", "Valor": dcf["precio"], "Color": "#8ba1b6"},
+                                {"Escenario": "2. DCF Pesimista", "Valor": dcf["pesimista"], "Color": "#ff6b6b"},
+                                {"Escenario": "3. DCF Base", "Valor": dcf["base"], "Color": "#2ecca6"},
+                                {"Escenario": "4. DCF Optimista", "Valor": dcf["optimista"], "Color": "#4d8bf0"}
+                            ])
+                            chart_dcf = alt.Chart(df_dcf_chart).mark_bar(cornerRadiusEnd=6, height=18).encode(
+                                x=alt.X("Valor:Q", title="Valor por Acción (USD)"),
+                                y=alt.Y("Escenario:N", title=None, sort=None),
+                                color=alt.Color("Color:N", scale=None),
+                                tooltip=["Escenario", alt.Tooltip("Valor:Q", format="$.2f")]
+                            ).properties(height=115).configure_view(strokeOpacity=0)
+                            st.altair_chart(chart_dcf, use_container_width=True)
+
                     st.write("---")
+
+            if descartados:
+                with st.expander(f"🚫 Empresas Descartadas por el Embudo ({len(descartados)})", expanded=True):
+                    df_desc = pd.DataFrame(descartados)
+                    st.dataframe(df_desc, hide_index=True, use_container_width=True)
+
+        elif menu_seccion == "Top 10 Elite":
+            st.info("El ranking fue actualizado al nuevo modelo **Top 5 Elite** en el menú lateral.")
     else:
         st.info("👈 Ingresa los tickers y presiona 'Sincronizar Datos' para comenzar el análisis.")
