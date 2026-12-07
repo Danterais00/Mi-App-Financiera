@@ -1,7 +1,9 @@
 streamlit
 pandas
+numpy
 altair
-yfinance
+yfinance>=0.2.58
+curl_cffi
 streamlit-option-menu
 feedparser
 beautifulsoup4
