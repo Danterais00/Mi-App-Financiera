@@ -55,12 +55,24 @@ TOOLTIPS = {
     "Payout Ratio (%)": "Porcentaje de ganancias destinado a pagar dividendos. > 70% es riesgoso.",
     "Short Interest (%)": "Porcentaje de acciones apostadas a la baja. > 10% indica pesimismo institucional.",
     "Consenso (1-5)": "1.0 = Fuerte Compra | 3.0 = Mantener | 5.0 = Fuerte Venta.",
+    "ROIC (%)": "Retorno sobre el Capital Invertido (NOPAT / Capital Invertido). El indicador rey de creación de valor.",
+    "Tendencia ROIC": "Evolución del ROIC entre el inicio y el final de los últimos años fiscales disponibles.",
+    "Operating Margin (%)": "Margen Operativo (EBIT / Ingresos). Mide eficiencia operativa real antes de intereses e impuestos.",
     "Margen Neto (%)": "Porcentaje de ventas convertido en ganancia limpia.",
-    "Gross Margin (%)": "Margen Bruto. Mide el foso económico (Moat).",
+    "Gross Margin (%)": "Margen Bruto. Mide poder de fijación de precios y foso económico (Moat).",
     "ROE (%)": "Rentabilidad sobre el capital de los accionistas.",
     "ROA (%)": "Rentabilidad sobre los activos totales.",
+    "Cash Conversion": "Operating Cash Flow / Net Income. Ideal >= 1.0x (confirma que la ganancia contable es caja real).",
     "FCF Yield (%)": "Cuánto efectivo libre genera por cada dólar que cuesta la empresa.",
-    "Debt/Equity": "Nivel de apalancamiento/deuda."
+    "Dilución Acciones (%)": "Variación anual de acciones emitidas. Negativo = recompra (bueno); > +3% = dilución.",
+    "Interest Coverage": "EBIT / Gasto por Intereses. Ideal > 5.0x para pagar deuda con holgura.",
+    "Net Debt / EBITDA": "Años de EBITDA necesarios para pagar la deuda neta. Ideal < 2.0x.",
+    "Debt/Equity": "Nivel de apalancamiento/deuda respecto al patrimonio.",
+    "Current Ratio": "Liquidez de corto plazo (Activo Corriente / Pasivo Corriente). Ideal > 1.2x.",
+    "Quick Ratio": "Prueba ácida de liquidez sin depender de inventarios.",
+    "Revenue CAGR (%)": "Tasa de crecimiento anual compuesto de ingresos (período fiscal disponible).",
+    "EPS CAGR (%)": "Tasa de crecimiento anual compuesto del beneficio por acción.",
+    "FCF CAGR (%)": "Tasa de crecimiento anual compuesto del flujo de caja libre."
 }
 
 def formatear_moneda(n):
