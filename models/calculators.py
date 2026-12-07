@@ -23,7 +23,6 @@ def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
     rev_cagr = _v(fila.get("Revenue CAGR (%)"))
     fcf_cagr = _v(fila.get("FCF CAGR (%)"))
 
-    # Tasa de crecimiento base acotada de forma prudente entre 2% y 15%
     candidatos_g = [g for g in [fcf_cagr, rev_cagr] if g is not None]
     g_raw = np.mean(candidatos_g) if candidatos_g else 0.06
     g_base = float(np.clip(g_raw, 0.02, 0.15))
@@ -55,12 +54,40 @@ def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
     resultados["precio"] = round(precio, 2)
     return resultados
 
+def _formatear_snapshot_indicadores(d):
+    """Construye un resumen compacto de los indicadores reales capturados para auditar cualquier empresa."""
+    partes = []
+    roic = _v(d.get("ROIC (%)"))
+    op_m = _v(d.get("Operating Margin (%)"))
+    net_m = _v(d.get("Margen Neto (%)"))
+    cc = _v(d.get("Cash Conversion"))
+    fcf_y = _v(d.get("FCF Yield (%)"))
+    dil = _v(d.get("Dilución Acciones (%)"))
+    ic = _v(d.get("Interest Coverage"))
+    nd_eb = _v(d.get("Net Debt / EBITDA"))
+    cr = _v(d.get("Current Ratio"))
+    rev_c = _v(d.get("Revenue CAGR (%)"))
+
+    if roic is not None: partes.append(f"ROIC: {roic*100:.1f}%")
+    if op_m is not None: partes.append(f"Mg.Op: {op_m*100:.1f}%")
+    if net_m is not None: partes.append(f"Mg.Neto: {net_m*100:.1f}%")
+    if cc is not None: partes.append(f"CashConv: {cc:.2f}x")
+    if fcf_y is not None: partes.append(f"FCF Yield: {fcf_y*100:.1f}%")
+    if dil is not None: partes.append(f"Dilución: {dil*100:+.1f}%")
+    if ic is not None: partes.append(f"Int.Cov: {ic:.1f}x")
+    if nd_eb is not None: partes.append(f"Deuda/EBITDA: {nd_eb:.2f}x")
+    if cr is not None: partes.append(f"Curr.Ratio: {cr:.2f}x")
+    if rev_c is not None: partes.append(f"Rev CAGR: {rev_c*100:+.1f}%")
+
+    return " · ".join(partes) if partes else "Sin datos contables suficientes"
+
 def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
     """
-    Evalúa cada ticker mediante el embudo eliminatorio de 3 niveles:
-      Nivel 1: Calidad, Caja y Solvencia (Eliminatorio)
-      Nivel 2: Tracción y Valoración Relativa / Intrínseca (DCF)
-      Nivel 3: Blindaje Estructural, Asignación de Capital y Contexto
+    Opción 2 (Filtro Híbrido):
+      - Nivel 1 (Calidad, Caja y Solvencia): Eliminatorio estricto.
+      - Nivel 2 (Tracción y Valoración DCF): Flexible (no expulsa empresas de calidad por precio,
+        sino que penaliza puntaje y advierte en el dictamen si está cara / en zona de espera).
+      - Nivel 3 (Foso Económico y Contexto): Complementa el ranking Top 5.
     """
     es_agresivo = "Agresivo" in modo_estrategia
     mapa = {d["Ticker"]: d for d in df_fun}
@@ -73,15 +100,13 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
             continue
 
         # =========================================================
-        # NIVEL 1: CALIDAD, CAJA Y SOLVENCIA (FILTRO ELIMINATORIO)
+        # NIVEL 1: CALIDAD, CAJA Y SOLVENCIA (ELIMINATORIO ESTRICTO)
         # =========================================================
         razones_n1 = []
         roic = _v(d.get("ROIC (%)"))
         tend_roic = str(d.get("Tendencia ROIC", "-"))
         op_m = _v(d.get("Operating Margin (%)"))
         net_m = _v(d.get("Margen Neto (%)"))
-        roe = _v(d.get("ROE (%)"))
-        roa = _v(d.get("ROA (%)"))
         cash_conv = _v(d.get("Cash Conversion"))
         fcf_yield = _v(d.get("FCF Yield (%)"))
         dilucion = _v(d.get("Dilución Acciones (%)"))
@@ -103,7 +128,7 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         if cash_conv is not None and cash_conv < 0.55:
             razones_n1.append(f"Baja conversión a caja ({cash_conv:.2f}x < 0.55x)")
         if dilucion is not None and dilucion > 0.06:
-            razones_n1.append(f"Dilución excesiva de acciones (+{dilucion*100:.1f}%)")
+            razones_n1.append(f"Dilución excesiva (+{dilucion*100:.1f}%)")
 
         # 1.3 Supervivencia Financiera
         if int_cov is not None and int_cov < 2.0:
@@ -115,11 +140,13 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
             razones_n1.append(f"Liquidez corriente ajustada ({curr_r:.2f}x < 0.85x)")
 
         if razones_n1:
+            snapshot = _formatear_snapshot_indicadores(d)
+            motivo_completo = f"❌ {' | '.join(razones_n1[:3])}  ||  📊 Indicadores: [{snapshot}]"
             descartados.append({
                 "Ticker": t,
                 "Empresa": d.get("Empresa", t),
                 "Nivel": "Nivel 1 (Calidad/Caja/Solvencia)",
-                "Motivo": " | ".join(razones_n1[:3])
+                "Motivo": motivo_completo
             })
             continue
 
@@ -147,7 +174,7 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
             score_n1 += 3.0
 
         # =========================================================
-        # NIVEL 2: TRACCIÓN Y VALORACIÓN (0 a 40 pts)
+        # NIVEL 2: TRACCIÓN Y VALORACIÓN HÍBRIDA (FLEXIBLE)
         # =========================================================
         rev_cagr = _v(d.get("Revenue CAGR (%)"))
         eps_cagr = _v(d.get("EPS CAGR (%)"))
@@ -160,25 +187,7 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         wacc_est = 0.043 + (beta if beta and 0.4 <= beta <= 2.2 else 1.0) * 0.052
         dcf = calcular_dcf_3_escenarios(d, wacc_base=wacc_est)
 
-        razones_n2 = []
-        if es_agresivo:
-            if rev_cagr is not None and rev_cagr < 0.02 and (eps_cagr is not None and eps_cagr < 0.02):
-                razones_n2.append("Sin tracción de crecimiento en Crecimiento (Agresivo)")
-        if fwd_pe is not None and fwd_pe > (45 if es_agresivo else 30):
-            razones_n2.append(f"Múltiplo Forward P/E exigente ({fwd_pe:.1f}x)")
-        if dcf and dcf["margen_seguridad"] < -25.0:
-            razones_n2.append(f"Sobrevalorada por DCF ({dcf['margen_seguridad']:+.1f}% vs Base)")
-
-        if razones_n2:
-            descartados.append({
-                "Ticker": t,
-                "Empresa": d.get("Empresa", t),
-                "Nivel": "Nivel 2 (Tracción/Valoración)",
-                "Motivo": " | ".join(razones_n2)
-            })
-            continue
-
-        score_n2 = 0.0
+        score_n2 = 4.0  # Base por aprobar Nivel 1
         # Tracción
         if rev_cagr is not None and rev_cagr > 0.05:
             score_n2 += min(8.0, rev_cagr * 50.0)
@@ -189,33 +198,37 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
 
         # Valoración Relativa
         if fcf_yield is not None and fcf_yield > 0.03:
-            score_n2 += min(7.0, fcf_yield * 100.0)
+            score_n2 += min(6.0, fcf_yield * 100.0)
         if ev_ebitda is not None and 0 < ev_ebitda < 14:
-            score_n2 += 5.0
+            score_n2 += 4.0
         if fwd_pe is not None and 0 < fwd_pe < (24 if es_agresivo else 18):
-            score_n2 += 4.0
+            score_n2 += 3.0
         if peg is not None and 0 < peg <= 1.5:
-            score_n2 += 4.0
+            score_n2 += 3.0
 
-        # Margen de seguridad DCF
+        # Margen de seguridad DCF (en modo híbrido ajusta puntaje sin expulsar)
         if dcf:
             ms = dcf["margen_seguridad"]
             if ms >= 15.0:
                 score_n2 += 6.0
             elif ms >= 0.0:
                 score_n2 += 3.0
+            elif ms < -25.0:
+                score_n2 = max(0.0, score_n2 - 4.0)
+
+        score_n2 = min(40.0, score_n2)
 
         # =========================================================
         # NIVEL 3: ASIGNACIÓN DE CAPITAL Y CONTEXTO (0 a 20 pts)
         # =========================================================
-        score_n3 = 8.0  # Base estructural por superar N1 y N2
+        score_n3 = 8.0
         payout = _v(d.get("Payout Ratio (%)"))
         div_y = _v(d.get("Div Yield (%)"))
         short_i = _v(d.get("Short Interest (%)"))
         upside = _v(d.get("Upside (%)"))
 
         if dilucion is not None and dilucion < -0.005:
-            score_n3 += 4.0  # Recompra neta de acciones
+            score_n3 += 4.0
         if payout is not None and 0 < payout <= 0.65:
             score_n3 += 3.0
         if not es_agresivo and div_y is not None and div_y >= 0.02:
@@ -223,7 +236,7 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         if upside is not None and upside > 0.10:
             score_n3 += 2.0
         if short_i is not None and short_i > 0.12:
-            score_n3 -= 3.0  # Luz amarilla institucional
+            score_n3 -= 3.0
 
         score_total = round(min(100.0, max(0.0, score_n1 + score_n2 + score_n3)), 1)
 
@@ -242,10 +255,6 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
     return top5, descartados
 
 def calcular_puntajes(df_fun, lista_tickers, modo_estrategia):
-    """
-    Mantiene la compatibilidad exacta con df_total y df_comp en app.py,
-    y ahora retorna además los resultados del Embudo de 3 Niveles (top5, descartados).
-    """
     df_raw = pd.DataFrame(df_fun)
     if df_raw.empty:
         return pd.DataFrame(), pd.DataFrame(), [], []
