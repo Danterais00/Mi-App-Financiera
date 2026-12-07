@@ -1,3 +1,4 @@
+import time
 import yfinance as yf
 import pandas as pd
 import numpy as np
@@ -27,8 +28,25 @@ def _calcular_cagr(serie_anual):
         return (v_final / v_inicial) ** (1.0 / n_periodos) - 1.0
     return None
 
+def _obtener_info_resiliente(ticker, max_reintentos=2):
+    """Obtiene accion.info con reintento y pausa breve para evitar bloqueo por ráfaga en Yahoo Finance."""
+    accion = yf.Ticker(ticker)
+    info = {}
+    for intento in range(max_reintentos):
+        try:
+            raw = accion.info
+            if isinstance(raw, dict) and len(raw) > 5 and (raw.get('longName') or raw.get('shortName') or raw.get('currentPrice') or raw.get('regularMarketPrice')):
+                info = raw
+                break
+        except:
+            pass
+        if intento < max_reintentos - 1:
+            time.sleep(0.6)
+            accion = yf.Ticker(ticker)
+    return accion, info
+
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores"):
+def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resiliente"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -44,15 +62,11 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores
     except:
         pass
 
-    for ticker in lista_tickers:
-        try:
-            accion = yf.Ticker(ticker)
-            info = accion.info
-            if not isinstance(info, dict):
-                info = {}
-        except:
-            accion = yf.Ticker(ticker)
-            info = {}
+    for idx_t, ticker in enumerate(lista_tickers):
+        if idx_t > 0:
+            time.sleep(0.30)  # Micro-pausa anti-bloqueo (Rate Limit) en búsquedas múltiples
+
+        accion, info = _obtener_info_resiliente(ticker)
 
         try:
             hist = accion.history(period="max")
@@ -118,15 +132,14 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores
 
         equity = float(eq_s.iloc[0]) if eq_s is not None else None
         assets = float(assets_s.iloc[0]) if assets_s is not None else None
-        debt = float(debt_s.iloc[0]) if debt_s is not None else None
+        debt = float(debt_s.iloc[0]) if debt is not None else None
         cash = float(cash_s.iloc[0]) if cash_s is not None else 0.0
         curr_assets = float(ca_s.iloc[0]) if ca_s is not None else None
         curr_liab = float(cl_s.iloc[0]) if cl_s is not None else None
         inventory = float(inv_s.iloc[0]) if inv_s is not None else 0.0
         shares = float(shares_s.iloc[0]) if shares_s is not None else None
 
-        # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA (FASE 1) ---
-        # 1. Tasa impositiva efectiva y NOPAT para ROIC
+        # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA ---
         tax_rate = 0.21
         if tax_ttm is not None and pretax_ttm and pretax_ttm > 0:
             tr_calc = tax_ttm / pretax_ttm
@@ -140,7 +153,6 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores
             if inv_capital > 0:
                 roic_val = nopat / inv_capital
 
-        # Tendencia ROIC (Anual: último año vs primer año disponible)
         tendencia_roic = "-"
         try:
             ebit_y = _buscar_fila(df_y, ["Operating Income", "EBIT"])
@@ -166,40 +178,45 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores
         except:
             pass
 
-        # 2. Operating Margin (%)
         op_margin = info.get('operatingMargins')
         if op_margin is None and ebit_ttm is not None and rev_ttm and rev_ttm > 0:
             op_margin = ebit_ttm / rev_ttm
 
-        # 3. Cash Conversion (OCF / Net Income)
         cash_conv = None
         if ocf_ttm is not None and ni_ttm and ni_ttm > 0:
             cash_conv = ocf_ttm / ni_ttm
 
-        # 4. Interest Coverage (EBIT / Interest Expense)
         int_cov = None
         if ebit_ttm is not None and int_ttm and int_ttm > 0:
             int_cov = ebit_ttm / int_ttm
 
-        # 5. Net Debt / EBITDA
         net_debt_ebitda = None
         ebitda_ref = info.get('ebitda') or ebitda_ttm
         if debt is not None and ebitda_ref and ebitda_ref > 0:
             net_debt = debt - cash
             net_debt_ebitda = net_debt / ebitda_ref
 
-        # 6. Dilución de Acciones (YoY)
         dilucion_yoy = None
+        shares_y = _buscar_fila(df_bs_y, ["Ordinary Shares Number", "Share Issued"])
         try:
-            shares_y = _buscar_fila(df_bs_y, ["Ordinary Shares Number", "Share Issued"])
             if shares_y is not None and len(shares_y) >= 2 and shares_y.iloc[1] > 0:
                 dilucion_yoy = (float(shares_y.iloc[0]) / float(shares_y.iloc[1])) - 1.0
         except:
             pass
 
-        # 7. CAGRs Históricos (Anuales disponibles en yfinance)
+        # --- CAGRs HISTÓRICOS CON RESPALDO PARA EPS ---
         rev_y = _buscar_fila(df_y, ["Total Revenue", "Operating Revenue"])
-        eps_y = _buscar_fila(df_y, ["Diluted EPS", "Basic EPS"])
+        eps_y = _buscar_fila(df_y, ["Diluted EPS", "Basic EPS", "BasicEps"])
+        if eps_y is None:
+            ni_y = _buscar_fila(df_y, ["Net Income", "Net Income Common Stockholders"])
+            if ni_y is not None:
+                if shares_y is not None and not shares_y.empty:
+                    fechas_eps = [c for c in ni_y.index if c in shares_y.index and shares_y[c] > 0]
+                    if len(fechas_eps) >= 2:
+                        eps_y = pd.Series([float(ni_y[c]) / float(shares_y[c]) for c in fechas_eps], index=fechas_eps)
+                elif shares and shares > 0:
+                    eps_y = ni_y / shares
+
         fcf_y = _buscar_fila(df_cf_y, ["Free Cash Flow"])
 
         rev_cagr = _calcular_cagr(rev_y)
