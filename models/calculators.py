@@ -1,61 +1,293 @@
 import pandas as pd
+import numpy as np
 
-# 🧠 MENTE 1: Estrategia Defensiva (Value & Dividends)
-BENCHMARKS_DEFENSIVO = {
-    "PER": {"cond": lambda x: 0 < x <= 20, "ref": "0 - 20"},
-    "EV/EBITDA": {"cond": lambda x: 0 < x <= 12, "ref": "< 12 (Barato)"},
-    "Margen Neto (%)": {"cond": lambda x: x >= 0.10, "ref": "> 10%"},
-    "ROE (%)": {"cond": lambda x: x >= 0.12, "ref": "> 12%"},
-    "FCF Yield (%)": {"cond": lambda x: x >= 0.05, "ref": "> 5%"},
-    "Div Yield (%)": {"cond": lambda x: x > 0.02, "ref": "> 2%"},
-    "Payout Ratio (%)": {"cond": lambda x: 0 < x <= 0.60, "ref": "< 60% (Seguro)"},
-    "Debt/Equity": {"cond": lambda x: x <= 1.0, "ref": "< 1.0"},
-    "Current Ratio": {"cond": lambda x: x >= 1.5, "ref": "> 1.5"},
-    "Short Interest (%)": {"cond": lambda x: x < 0.05, "ref": "< 5%"}
-}
+def _v(val):
+    if val is None or pd.isna(val):
+        return None
+    try:
+        return float(val)
+    except:
+        return None
 
-# 🧠 MENTE 2: Estrategia Agresiva (Growth & Momentum)
-BENCHMARKS_CRECIMIENTO = {
-    "Forward P/E": {"cond": lambda x: 0 < x <= 35, "ref": "< 35"},
-    "PEG Ratio": {"cond": lambda x: 0 < x <= 1.5, "ref": "< 1.5 (Ganga)"},
-    "Gross Margin (%)": {"cond": lambda x: x >= 0.40, "ref": "> 40%"},
-    "ROE (%)": {"cond": lambda x: x >= 0.15, "ref": "> 15%"},
-    "ROA (%)": {"cond": lambda x: x >= 0.05, "ref": "> 5%"},
-    "FCF Yield (%)": {"cond": lambda x: x >= 0.02, "ref": "> 2%"},
-    "Debt/Equity": {"cond": lambda x: x <= 1.5, "ref": "< 1.5"},
-    "Current Ratio": {"cond": lambda x: x >= 1.2, "ref": "> 1.2"},
-    "Short Interest (%)": {"cond": lambda x: x < 0.10, "ref": "< 10%"},
-    "Consenso (1-5)": {"cond": lambda x: 1.0 <= x <= 2.5, "ref": "1.0 - 2.5 (Compra)"}
-}
+def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
+    """
+    Calcula Valor Intrínseco por acción en 3 escenarios (Pesimista, Base, Optimista)
+    a partir de FCF por acción y tasas de crecimiento histórico/estimado.
+    """
+    precio = _v(fila.get("Precio"))
+    fcf_yield = _v(fila.get("FCF Yield (%)"))
+    if not precio or precio <= 0 or fcf_yield is None or fcf_yield <= 0:
+        return None
+
+    fcf_per_share = precio * fcf_yield
+    rev_cagr = _v(fila.get("Revenue CAGR (%)"))
+    fcf_cagr = _v(fila.get("FCF CAGR (%)"))
+
+    # Tasa de crecimiento base acotada de forma prudente entre 2% y 15%
+    candidatos_g = [g for g in [fcf_cagr, rev_cagr] if g is not None]
+    g_raw = np.mean(candidatos_g) if candidatos_g else 0.06
+    g_base = float(np.clip(g_raw, 0.02, 0.15))
+
+    escenarios = {
+        "pesimista": {"g": max(0.01, g_base * 0.65), "wacc": wacc_base + 0.015, "g_term": 0.020},
+        "base":      {"g": g_base,                   "wacc": wacc_base,         "g_term": 0.025},
+        "optimista": {"g": min(0.18, g_base * 1.25), "wacc": max(0.075, wacc_base - 0.010), "g_term": 0.030},
+    }
+
+    resultados = {}
+    for nombre, p in escenarios.items():
+        wacc = p["wacc"]
+        g = p["g"]
+        g_t = p["g_term"]
+        if wacc <= g_t:
+            wacc = g_t + 0.02
+        vp_flujos = 0.0
+        flujo = fcf_per_share
+        for t in range(1, 6):
+            flujo *= (1.0 + g)
+            vp_flujos += flujo / ((1.0 + wacc) ** t)
+        valor_terminal = (flujo * (1.0 + g_t)) / (wacc - g_t)
+        vp_terminal = valor_terminal / ((1.0 + wacc) ** 5)
+        resultados[nombre] = round(vp_flujos + vp_terminal, 2)
+
+    margen_seguridad = ((resultados["base"] / precio) - 1.0) * 100.0
+    resultados["margen_seguridad"] = round(margen_seguridad, 1)
+    resultados["precio"] = round(precio, 2)
+    return resultados
+
+def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
+    """
+    Evalúa cada ticker mediante el embudo eliminatorio de 3 niveles:
+      Nivel 1: Calidad, Caja y Solvencia (Eliminatorio)
+      Nivel 2: Tracción y Valoración Relativa / Intrínseca (DCF)
+      Nivel 3: Blindaje Estructural, Asignación de Capital y Contexto
+    """
+    es_agresivo = "Agresivo" in modo_estrategia
+    mapa = {d["Ticker"]: d for d in df_fun}
+    aprobados = []
+    descartados = []
+
+    for t in lista_tickers:
+        d = mapa.get(t)
+        if not d:
+            continue
+
+        # =========================================================
+        # NIVEL 1: CALIDAD, CAJA Y SOLVENCIA (FILTRO ELIMINATORIO)
+        # =========================================================
+        razones_n1 = []
+        roic = _v(d.get("ROIC (%)"))
+        tend_roic = str(d.get("Tendencia ROIC", "-"))
+        op_m = _v(d.get("Operating Margin (%)"))
+        net_m = _v(d.get("Margen Neto (%)"))
+        roe = _v(d.get("ROE (%)"))
+        roa = _v(d.get("ROA (%)"))
+        cash_conv = _v(d.get("Cash Conversion"))
+        fcf_yield = _v(d.get("FCF Yield (%)"))
+        dilucion = _v(d.get("Dilución Acciones (%)"))
+        int_cov = _v(d.get("Interest Coverage"))
+        nd_ebitda = _v(d.get("Net Debt / EBITDA"))
+        curr_r = _v(d.get("Current Ratio"))
+
+        # 1.1 Rentabilidad y Creación de Valor
+        if roic is not None and roic < 0.06:
+            razones_n1.append(f"ROIC bajo ({roic*100:.1f}% < 6%)")
+        if op_m is not None and op_m < 0.03:
+            razones_n1.append(f"Margen operativo débil ({op_m*100:.1f}%)")
+        if net_m is not None and net_m < 0:
+            razones_n1.append(f"Pérdidas netas ({net_m*100:.1f}%)")
+
+        # 1.2 Generación y Calidad de Caja
+        if fcf_yield is not None and fcf_yield < -0.02:
+            razones_n1.append(f"Quema de caja libre (FCF Yield {fcf_yield*100:.1f}%)")
+        if cash_conv is not None and cash_conv < 0.55:
+            razones_n1.append(f"Baja conversión a caja ({cash_conv:.2f}x < 0.55x)")
+        if dilucion is not None and dilucion > 0.06:
+            razones_n1.append(f"Dilución excesiva de acciones (+{dilucion*100:.1f}%)")
+
+        # 1.3 Supervivencia Financiera
+        if int_cov is not None and int_cov < 2.0:
+            razones_n1.append(f"Cobertura de intereses crítica ({int_cov:.2f}x < 2.0x)")
+        limite_deuda = 3.5 if es_agresivo else 2.5
+        if nd_ebitda is not None and nd_ebitda > limite_deuda:
+            razones_n1.append(f"Deuda neta elevada ({nd_ebitda:.2f}x > {limite_deuda}x)")
+        if curr_r is not None and curr_r < 0.85:
+            razones_n1.append(f"Liquidez corriente ajustada ({curr_r:.2f}x < 0.85x)")
+
+        if razones_n1:
+            descartados.append({
+                "Ticker": t,
+                "Empresa": d.get("Empresa", t),
+                "Nivel": "Nivel 1 (Calidad/Caja/Solvencia)",
+                "Motivo": " | ".join(razones_n1[:3])
+            })
+            continue
+
+        # Puntaje Nivel 1 (0 a 40 pts)
+        score_n1 = 0.0
+        if roic is not None:
+            score_n1 += min(12.0, max(0.0, (roic / 0.20) * 10.0))
+        if "Expansión" in tend_roic:
+            score_n1 += 3.0
+        elif "Deterioro" in tend_roic:
+            score_n1 -= 2.0
+        if op_m is not None and op_m > 0.10:
+            score_n1 += min(7.0, (op_m / 0.25) * 7.0)
+        if cash_conv is not None and cash_conv >= 0.90:
+            score_n1 += 6.0
+        elif cash_conv is not None and cash_conv >= 0.75:
+            score_n1 += 3.0
+        if int_cov is None or int_cov >= 5.0:
+            score_n1 += 6.0
+        elif int_cov >= 3.0:
+            score_n1 += 3.0
+        if nd_ebitda is None or nd_ebitda <= 1.5:
+            score_n1 += 6.0
+        elif nd_ebitda <= 2.5:
+            score_n1 += 3.0
+
+        # =========================================================
+        # NIVEL 2: TRACCIÓN Y VALORACIÓN (0 a 40 pts)
+        # =========================================================
+        rev_cagr = _v(d.get("Revenue CAGR (%)"))
+        eps_cagr = _v(d.get("EPS CAGR (%)"))
+        fcf_cagr = _v(d.get("FCF CAGR (%)"))
+        fwd_pe = _v(d.get("Forward P/E"))
+        ev_ebitda = _v(d.get("EV/EBITDA"))
+        peg = _v(d.get("PEG Ratio"))
+
+        beta = _v(d.get("Beta"))
+        wacc_est = 0.043 + (beta if beta and 0.4 <= beta <= 2.2 else 1.0) * 0.052
+        dcf = calcular_dcf_3_escenarios(d, wacc_base=wacc_est)
+
+        razones_n2 = []
+        if es_agresivo:
+            if rev_cagr is not None and rev_cagr < 0.02 and (eps_cagr is not None and eps_cagr < 0.02):
+                razones_n2.append("Sin tracción de crecimiento en Crecimiento (Agresivo)")
+        if fwd_pe is not None and fwd_pe > (45 if es_agresivo else 30):
+            razones_n2.append(f"Múltiplo Forward P/E exigente ({fwd_pe:.1f}x)")
+        if dcf and dcf["margen_seguridad"] < -25.0:
+            razones_n2.append(f"Sobrevalorada por DCF ({dcf['margen_seguridad']:+.1f}% vs Base)")
+
+        if razones_n2:
+            descartados.append({
+                "Ticker": t,
+                "Empresa": d.get("Empresa", t),
+                "Nivel": "Nivel 2 (Tracción/Valoración)",
+                "Motivo": " | ".join(razones_n2)
+            })
+            continue
+
+        score_n2 = 0.0
+        # Tracción
+        if rev_cagr is not None and rev_cagr > 0.05:
+            score_n2 += min(8.0, rev_cagr * 50.0)
+        if eps_cagr is not None and eps_cagr > 0.07:
+            score_n2 += min(7.0, eps_cagr * 40.0)
+        if fcf_cagr is not None and fcf_cagr > 0.05:
+            score_n2 += 4.0
+
+        # Valoración Relativa
+        if fcf_yield is not None and fcf_yield > 0.03:
+            score_n2 += min(7.0, fcf_yield * 100.0)
+        if ev_ebitda is not None and 0 < ev_ebitda < 14:
+            score_n2 += 5.0
+        if fwd_pe is not None and 0 < fwd_pe < (24 if es_agresivo else 18):
+            score_n2 += 4.0
+        if peg is not None and 0 < peg <= 1.5:
+            score_n2 += 4.0
+
+        # Margen de seguridad DCF
+        if dcf:
+            ms = dcf["margen_seguridad"]
+            if ms >= 15.0:
+                score_n2 += 6.0
+            elif ms >= 0.0:
+                score_n2 += 3.0
+
+        # =========================================================
+        # NIVEL 3: ASIGNACIÓN DE CAPITAL Y CONTEXTO (0 a 20 pts)
+        # =========================================================
+        score_n3 = 8.0  # Base estructural por superar N1 y N2
+        payout = _v(d.get("Payout Ratio (%)"))
+        div_y = _v(d.get("Div Yield (%)"))
+        short_i = _v(d.get("Short Interest (%)"))
+        upside = _v(d.get("Upside (%)"))
+
+        if dilucion is not None and dilucion < -0.005:
+            score_n3 += 4.0  # Recompra neta de acciones
+        if payout is not None and 0 < payout <= 0.65:
+            score_n3 += 3.0
+        if not es_agresivo and div_y is not None and div_y >= 0.02:
+            score_n3 += 3.0
+        if upside is not None and upside > 0.10:
+            score_n3 += 2.0
+        if short_i is not None and short_i > 0.12:
+            score_n3 -= 3.0  # Luz amarilla institucional
+
+        score_total = round(min(100.0, max(0.0, score_n1 + score_n2 + score_n3)), 1)
+
+        aprobados.append({
+            "Ticker": t,
+            "Empresa": d.get("Empresa", t),
+            "ScoreTotal": score_total,
+            "ScoreN1": round(score_n1, 1),
+            "ScoreN2": round(score_n2, 1),
+            "ScoreN3": round(score_n3, 1),
+            "DCF": dcf,
+            "Datos": d
+        })
+
+    top5 = sorted(aprobados, key=lambda x: (x["ScoreTotal"], x["ScoreN1"], x["ScoreN2"]), reverse=True)[:5]
+    return top5, descartados
 
 def calcular_puntajes(df_fun, lista_tickers, modo_estrategia):
-    """Calcula puntajes dependiendo de la estrategia seleccionada."""
-    benchmarks = BENCHMARKS_CRECIMIENTO if "Crecimiento" in modo_estrategia else BENCHMARKS_DEFENSIVO
-    
-    df_total = pd.DataFrame(df_fun).set_index("Ticker").T
-    
-    # Separamos métricas de mercado para no ensuciar la tabla contable
-    metricas_mercado = ["Precio", "Fair Value (Target)", "Upside (%)", "Beta", "Volumen Promedio", "Forward P/E", "PEG Ratio", "EV/EBITDA", "Consenso (1-5)"]
-    df_comp = df_total.drop(index=[m for m in metricas_mercado if m in df_total.index], errors='ignore')
-    
-    refs = [benchmarks[idx]["ref"] if idx in benchmarks else "-" for idx in df_comp.index]
-    df_comp.insert(0, "REFERENCIA", refs)
-    
-    puntos = {t: 0 for t in lista_tickers}
-    posibles = {t: 0 for t in lista_tickers}
-    
-    # Puntuamos a la empresa contra su propio benchmark (Evaluación Global)
-    for idx in df_total.index.drop("Empresa"):
-        for t in lista_tickers:
-            if t in df_total.columns:
-                val = df_total.loc[idx, t]
-                if pd.notna(val) and idx in benchmarks:
-                    posibles[t] += 1
-                    try:
-                        v_n = float(val)
-                        if benchmarks[idx]["cond"](v_n):
-                            puntos[t] += 1
-                    except:
-                        pass
-                        
-    return df_total, df_comp, puntos, posibles
+    """
+    Mantiene la compatibilidad exacta con df_total y df_comp en app.py,
+    y ahora retorna además los resultados del Embudo de 3 Niveles (top5, descartados).
+    """
+    df_raw = pd.DataFrame(df_fun)
+    if df_raw.empty:
+        return pd.DataFrame(), pd.DataFrame(), [], []
+
+    df_total = df_raw.set_index("Ticker").T
+    es_agresivo = "Agresivo" in modo_estrategia
+
+    filas_comp = [
+        ("Empresa", "-"),
+        ("ROIC (%)", "> 12%"),
+        ("Tendencia ROIC", "Expansión"),
+        ("Gross Margin (%)", "> 40%" if es_agresivo else "> 30%"),
+        ("Operating Margin (%)", "> 15%"),
+        ("Margen Neto (%)", "> 10%"),
+        ("ROE (%)", "> 15%"),
+        ("ROA (%)", "> 6%"),
+        ("Cash Conversion", ">= 1.00x"),
+        ("FCF Yield (%)", "> 2%" if es_agresivo else "> 4%"),
+        ("Dilución Acciones (%)", "< 2.0%"),
+        ("Interest Coverage", "> 5.00x"),
+        ("Net Debt / EBITDA", "< 2.50x" if es_agresivo else "< 1.50x"),
+        ("Debt/Equity", "< 1.50x" if es_agresivo else "< 1.00x"),
+        ("Current Ratio", "> 1.20x" if es_agresivo else "> 1.50x"),
+        ("Quick Ratio", "> 1.00x"),
+        ("Revenue CAGR (%)", "> 8%"),
+        ("EPS CAGR (%)", "> 10%"),
+        ("FCF CAGR (%)", "> 8%"),
+        ("PER", "-"),
+        ("Div Yield (%)", "-" if es_agresivo else "> 2.5%"),
+        ("Payout Ratio (%)", "< 70%"),
+        ("Short Interest (%)", "< 10%")
+    ]
+
+    datos_comp = {}
+    for metrica, ref in filas_comp:
+        if metrica in df_total.index:
+            fila_dict = {"REFERENCIA": ref}
+            for col in df_total.columns:
+                fila_dict[col] = df_total.loc[metrica, col]
+            datos_comp[metrica] = fila_dict
+
+    df_comp = pd.DataFrame.from_dict(datos_comp, orient="index")
+    top5, descartados = evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia)
+
+    return df_total, df_comp, top5, descartados
