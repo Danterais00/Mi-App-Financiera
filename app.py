@@ -442,6 +442,13 @@ else:
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
+            with st.expander("🔬 Diagnóstico Ingresos (Temporal)", expanded=True):
+                import yfinance as yf
+                st.write("**Registros en `df_rev`:**", len(df_r))
+                for t_test in st.session_state.tickers[:2]:
+                    q_test = yf.Ticker(t_test).quarterly_financials
+                    filas_rev = [idx for idx in q_test.index if "REV" in str(idx).upper() or "SALES" in str(idx).upper() or "INCOME" in str(idx).upper()] if q_test is not None and not q_test.empty else []
+                    st.write(f"**{t_test}** → Filas disponibles:", filas_rev[:8])
             if df_r:
                 st.subheader("Ingresos (Total Revenue)")
                 df_rev_pd = pd.DataFrame(df_r).set_index("Ticker")
