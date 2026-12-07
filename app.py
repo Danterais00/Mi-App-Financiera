@@ -427,8 +427,9 @@ else:
                         try:
                             v_n = float(val)
                             if "%" in idx: v_sh = f"{v_n*100:.2f}%"
-                            elif idx in ["Current Ratio", "Quick Ratio", "Debt/Equity", "PER"]: v_sh = f"{v_n:.2f}"
-                            else: v_sh = str(v_n)
+                            elif idx in ["Cash Conversion", "Interest Coverage", "Net Debt / EBITDA", "Current Ratio", "Quick Ratio", "Debt/Equity"]: v_sh = f"{v_n:.2f}x"
+                            elif idx == "PER": v_sh = f"{v_n:.2f}"
+                            else: v_sh = f"{v_n:.2f}"
                         except: v_sh = str(val)
                     h2 += f'<td class="{cls}">{v_sh}</td>'
                 h2 += '</tr>'
@@ -436,16 +437,6 @@ else:
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
-            
-            # --- TEST QUIRÚRGICO TEMPORAL DE EPS ---
-            with st.expander("🔬 Diagnóstico EPS en Vivo (Temporal)", expanded=True):
-                import yfinance as yf
-                st.write("**Registros en `df_eps`:**", len(df_e))
-                for t_test in st.session_state.tickers[:3]:
-                    q_test = yf.Ticker(t_test).quarterly_financials
-                    filas_eps = [idx for idx in q_test.index if "EPS" in str(idx).upper() or "NET INCOME" in str(idx).upper()] if q_test is not None and not q_test.empty else []
-                    st.write(f"**{t_test}** → Filas disponibles:", filas_eps)
-
             if df_r:
                 st.subheader("Ingresos (Total Revenue)")
                 df_rev_pd = pd.DataFrame(df_r).set_index("Ticker")
