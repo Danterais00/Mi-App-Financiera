@@ -46,7 +46,7 @@ def _obtener_info_resiliente(ticker, max_reintentos=2):
     return accion, info
 
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resiliente"):
+def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resiliente_fix"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -132,7 +132,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resilient
 
         equity = float(eq_s.iloc[0]) if eq_s is not None else None
         assets = float(assets_s.iloc[0]) if assets_s is not None else None
-        debt = float(debt_s.iloc[0]) if debt is not None else None
+        debt = float(debt_s.iloc[0]) if debt_s is not None else None
         cash = float(cash_s.iloc[0]) if cash_s is not None else 0.0
         curr_assets = float(ca_s.iloc[0]) if ca_s is not None else None
         curr_liab = float(cl_s.iloc[0]) if cl_s is not None else None
