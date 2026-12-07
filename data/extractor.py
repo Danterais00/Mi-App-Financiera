@@ -41,6 +41,53 @@ def _calcular_cagr(serie_anual):
         return (v_final / v_inicial) ** (1.0 / n_periodos) - 1.0
     return None
 
+def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx):
+    """Obtiene el tipo de cambio para convertir estados financieros a la moneda de cotización."""
+    if not moneda_origen or not moneda_destino or moneda_origen == moneda_destino:
+        return 1.0
+    par = f"{moneda_origen}{moneda_destino}=X"
+    if par in cache_fx:
+        return cache_fx[par]
+    try:
+        hist_fx = yf.Ticker(par).history(period="5d")['Close'].dropna()
+        if not hist_fx.empty:
+            rate = float(hist_fx.iloc[-1])
+            if rate > 0:
+                cache_fx[par] = rate
+                return rate
+    except:
+        pass
+    cache_fx[par] = 1.0
+    return 1.0
+
+def _calcular_div_yield_fiel(accion, info, p_actual):
+    """Calcula Dividend Yield real (decimal, ej. 0.0288 = 2.88%) evitando distorsiones de escala."""
+    if not p_actual or p_actual <= 0:
+        return None
+    div_rate = info.get('dividendRate')
+    if div_rate is not None and not pd.isna(div_rate) and float(div_rate) > 0:
+        dy = float(div_rate) / p_actual
+        if 0 < dy < 0.35:
+            return dy
+    try:
+        divs = accion.dividends
+        if divs is not None and not divs.empty:
+            cutoff = divs.index.max() - pd.Timedelta(days=366)
+            div_12m = float(divs[divs.index >= cutoff].sum())
+            if div_12m > 0:
+                dy = div_12m / p_actual
+                if 0 < dy < 0.35:
+                    return dy
+    except:
+        pass
+    raw_dy = info.get('dividendYield')
+    if raw_dy is not None and not pd.isna(raw_dy):
+        val = float(raw_dy)
+        if val > 0.35:
+            val = val / 100.0
+        return val if 0 <= val < 0.35 else None
+    return 0.0 if raw_dy == 0 else None
+
 def _obtener_info_resiliente(ticker, max_reintentos=2):
     """Obtiene accion.info con reintento y pausa breve para evitar bloqueo por ráfaga en Yahoo Finance."""
     accion = yf.Ticker(ticker)
@@ -59,13 +106,14 @@ def _obtener_info_resiliente(ticker, max_reintentos=2):
     return accion, info
 
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_completo"):
+def descargar_datos_mercado(lista_tickers, _schema_version="v8_fx_divyield_fiel"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
     datos_eps = []
     analisis_completo = {}
     fechas_headers = []
+    cache_fx = {}
 
     retornos_spy = None
     try:
@@ -92,6 +140,11 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
 
         if not p_actual or pd.isna(p_actual):
             continue
+
+        # Conversión de divisa para ADRs / empresas que reportan en moneda extranjera
+        trade_curr = info.get('currency') or 'USD'
+        fin_curr = info.get('financialCurrency') or trade_curr
+        fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx)
 
         # Estados financieros trimestrales y anuales
         try: df_q = accion.quarterly_financials
@@ -152,7 +205,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
         inventory = float(inv_s.iloc[0]) if inv_s is not None else 0.0
         shares = float(shares_s.iloc[0]) if shares_s is not None else None
 
-        # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA ---
+        # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA (Misma moneda contable) ---
         tax_rate = 0.21
         if tax_ttm is not None and pretax_ttm and pretax_ttm > 0:
             tr_calc = tax_ttm / pretax_ttm
@@ -204,7 +257,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
             int_cov = ebit_ttm / int_ttm
 
         net_debt_ebitda = None
-        ebitda_ref = info.get('ebitda') or ebitda_ttm
+        ebitda_ref = ebitda_ttm if (ebitda_ttm and ebitda_ttm > 0) else (info.get('ebitda') / fx_fin_to_trade if info.get('ebitda') and fx_fin_to_trade > 0 else None)
         if debt is not None and ebitda_ref and ebitda_ref > 0:
             net_debt = debt - cash
             net_debt_ebitda = net_debt / ebitda_ref
@@ -236,7 +289,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
         eps_cagr = _calcular_cagr(eps_y)
         fcf_cagr = _calcular_cagr(fcf_y)
 
-        # --- MÉTRICAS EXISTENTES CON FALLBACK ---
+        # --- MÉTRICAS DE MERCADO (CONVERSIÓN DE DIVISA APLICADA) ---
         v_justo = info.get('targetMeanPrice')
         upside = ((v_justo / p_actual) - 1) if p_actual and v_justo else None
 
@@ -257,11 +310,15 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
             except:
                 pass
 
+        mcap = info.get('marketCap') or (shares * p_actual if shares and p_actual else None)
+
         per_val = info.get('trailingPE')
-        if per_val is None and eps_ttm and eps_ttm > 0:
-            per_val = p_actual / eps_ttm
-        if per_val is None and ni_ttm and ni_ttm > 0 and shares and shares > 0:
-            per_val = (shares * p_actual) / ni_ttm
+        if per_val is None and ni_ttm and ni_ttm > 0 and mcap and mcap > 0:
+            ni_ttm_trade = ni_ttm * fx_fin_to_trade
+            per_val = mcap / ni_ttm_trade
+        elif per_val is None and eps_ttm and eps_ttm > 0:
+            eps_ttm_trade = eps_ttm * fx_fin_to_trade
+            per_val = p_actual / eps_ttm_trade
 
         margen_neto = info.get('profitMargins')
         if margen_neto is None and ni_ttm is not None and rev_ttm and rev_ttm > 0:
@@ -281,9 +338,16 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
         if roa_val is None and ni_ttm is not None and assets and assets > 0:
             roa_val = ni_ttm / assets
 
-        fcf = info.get('freeCashflow') or fcf_ttm
-        mcap = info.get('marketCap') or (shares * p_actual if shares and p_actual else None)
-        fcf_yield = (fcf / mcap) if (fcf is not None and mcap and mcap > 0) else None
+        # FCF Yield alineado a moneda de Market Cap
+        fcf_info = info.get('freeCashflow')
+        if fcf_info is not None and not pd.isna(fcf_info):
+            fcf_trade = float(fcf_info) * fx_fin_to_trade
+        elif fcf_ttm is not None:
+            fcf_trade = fcf_ttm * fx_fin_to_trade
+        else:
+            fcf_trade = None
+
+        fcf_yield = (fcf_trade / mcap) if (fcf_trade is not None and mcap and mcap > 0) else None
 
         de_val = (info.get('debtToEquity') / 100) if info.get('debtToEquity') is not None else None
         if de_val is None and debt is not None and equity and equity > 0:
@@ -296,6 +360,8 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
         qr_val = info.get('quickRatio')
         if qr_val is None and curr_assets is not None and curr_liab and curr_liab > 0:
             qr_val = (curr_assets - inventory) / curr_liab
+
+        div_yield_fiel = _calcular_div_yield_fiel(accion, info, p_actual)
 
         website = info.get('website')
         domain = None
@@ -317,7 +383,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
             "Interest Coverage": int_cov, "Net Debt / EBITDA": net_debt_ebitda,
             "Debt/Equity": de_val, "Current Ratio": cr_val, "Quick Ratio": qr_val,
             "Revenue CAGR (%)": rev_cagr, "EPS CAGR (%)": eps_cagr, "FCF CAGR (%)": fcf_cagr,
-            "Div Yield (%)": info.get('dividendYield'),
+            "Div Yield (%)": div_yield_fiel,
             "Payout Ratio (%)": info.get('payoutRatio'), "Short Interest (%)": info.get('shortPercentOfFloat')
         })
 
@@ -356,7 +422,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
                     rev_s = rev_s_ttm.head(5).iloc[::-1]
                     fila_r = {"Ticker": ticker}
                     for i, v in enumerate(rev_s):
-                        if i < len(fechas_headers): fila_r[fechas_headers[i]] = v
+                        if i < len(fechas_headers): fila_r[fechas_headers[i]] = float(v) * fx_fin_to_trade
                     if len(rev_s) == 5 and rev_s.iloc[0] != 0:
                         r_growth = (rev_s.iloc[-1] - rev_s.iloc[0]) / abs(rev_s.iloc[0])
                         icon_r = '<span style="color:#2ecca6;">▲</span>' if r_growth > 0.05 else '<span style="color:#ff6b6b;">▼</span>' if r_growth < -0.05 else '<span style="color:#ffd54f;">●</span>'
@@ -373,7 +439,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_comp
                     eps_s = eps_s.head(5).iloc[::-1]
                     fila_e = {"Ticker": ticker}
                     for i, v in enumerate(eps_s):
-                        if i < len(fechas_headers): fila_e[fechas_headers[i]] = v
+                        if i < len(fechas_headers): fila_e[fechas_headers[i]] = float(v) * fx_fin_to_trade
                     if len(eps_s) == 5 and eps_s.iloc[0] != 0:
                         e_growth = (eps_s.iloc[-1] - eps_s.iloc[0]) / abs(eps_s.iloc[0])
                         icon_e = '<span style="color:#2ecca6;">▲</span>' if e_growth > 0.05 else '<span style="color:#ff6b6b;">▼</span>' if e_growth < -0.05 else '<span style="color:#ffd54f;">●</span>'
