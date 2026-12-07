@@ -442,6 +442,20 @@ else:
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
+            with st.expander("🔬 Diagnóstico Cobertura de Datos (Temporal)", expanded=True):
+                import yfinance as yf
+                st.write("Tickers a auditar: MCD, SBUX, BKNG, ARCO, CCL, LVS, TCOM")
+                for t_test in ["MCD", "SBUX", "BKNG", "ARCO", "CCL", "LVS", "TCOM"]:
+                    tk = yf.Ticker(t_test)
+                    inf = tk.info or {}
+                    cf_q = tk.quarterly_cashflow
+                    cf_y = tk.cashflow
+                    fin_y = tk.financials
+                    cf_q_rows = [r for r in cf_q.index if any(k in str(r).upper() for k in ["CASH", "CAPEX", "CAPITAL", "FREE", "OPERATING"])] if cf_q is not None and not cf_q.empty else []
+                    cf_y_rows = [r for r in cf_y.index if any(k in str(r).upper() for k in ["CASH", "CAPEX", "CAPITAL", "FREE", "OPERATING"])] if cf_y is not None and not cf_y.empty else []
+                    fin_y_rows = [r for r in fin_y.index if any(k in str(r).upper() for k in ["EPS", "NET INCOME", "REVENUE"])] if fin_y is not None and not fin_y.empty else []
+                    info_keys = {k: inf.get(k) for k in ["pegRatio", "trailingPegRatio", "forwardPE", "forwardEps", "trailingEps", "financialCurrency", "currency"]}
+                    st.write(f"**{t_test}** | `info`: {info_keys} | `cf_q`: {cf_q_rows[:5]} | `cf_y`: {cf_y_rows[:5]} | `fin_y`: {fin_y_rows[:5]}")
             if df_r:
                 st.subheader("Ingresos (Total Revenue)")
                 df_rev_pd = pd.DataFrame(df_r).set_index("Ticker")
