@@ -13,8 +13,22 @@ def _buscar_fila(df, candidatos):
                 return s
     return None
 
+def _calcular_cagr(serie_anual):
+    """Calcula el CAGR usando la serie anual ordenada del más reciente al más antiguo."""
+    if serie_anual is None or len(serie_anual) < 2:
+        return None
+    s = serie_anual.dropna()
+    if len(s) < 2:
+        return None
+    v_final = float(s.iloc[0])
+    v_inicial = float(s.iloc[-1])
+    n_periodos = len(s) - 1
+    if v_inicial > 0 and v_final > 0 and n_periodos > 0:
+        return (v_final / v_inicial) ** (1.0 / n_periodos) - 1.0
+    return None
+
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
+def descargar_datos_mercado(lista_tickers, _schema_version="v5_fase1_indicadores"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -52,34 +66,51 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
         if not p_actual or pd.isna(p_actual):
             continue
 
-        try:
-            df_q = accion.quarterly_financials
-        except:
-            df_q = pd.DataFrame()
-        try:
-            df_bs = accion.quarterly_balance_sheet
-        except:
-            df_bs = pd.DataFrame()
-        try:
-            df_cf = accion.quarterly_cashflow
-        except:
-            df_cf = pd.DataFrame()
+        # Estados financieros trimestrales y anuales
+        try: df_q = accion.quarterly_financials
+        except: df_q = pd.DataFrame()
+        try: df_bs = accion.quarterly_balance_sheet
+        except: df_bs = pd.DataFrame()
+        try: df_cf = accion.quarterly_cashflow
+        except: df_cf = pd.DataFrame()
 
+        try: df_y = accion.financials
+        except: df_y = pd.DataFrame()
+        try: df_bs_y = accion.balance_sheet
+        except: df_bs_y = pd.DataFrame()
+        try: df_cf_y = accion.cashflow
+        except: df_cf_y = pd.DataFrame()
+
+        # --- SERIES TRIMESTRALES (TTM) ---
         rev_s_ttm = _buscar_fila(df_q, ["Total Revenue", "Operating Revenue"])
         gp_s_ttm = _buscar_fila(df_q, ["Gross Profit"])
+        ebit_s_ttm = _buscar_fila(df_q, ["Operating Income", "EBIT"])
+        int_s_ttm = _buscar_fila(df_q, ["Interest Expense", "Interest Expense Non Operating"])
+        tax_s_ttm = _buscar_fila(df_q, ["Tax Provision"])
+        pretax_s_ttm = _buscar_fila(df_q, ["Pretax Income"])
+        ebitda_s_ttm = _buscar_fila(df_q, ["EBITDA", "Normalized EBITDA"])
         ni_s_ttm = _buscar_fila(df_q, ["Net Income", "Net Income Common Stockholders"])
         eps_s_ttm = _buscar_fila(df_q, ["Basic EPS", "Diluted EPS", "BasicEps"])
+        ocf_s_ttm = _buscar_fila(df_cf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"])
         fcf_s_ttm = _buscar_fila(df_cf, ["Free Cash Flow"])
 
         rev_ttm = float(rev_s_ttm.head(4).sum()) if rev_s_ttm is not None and len(rev_s_ttm) >= 1 else None
         gp_ttm = float(gp_s_ttm.head(4).sum()) if gp_s_ttm is not None and len(gp_s_ttm) >= 1 else None
+        ebit_ttm = float(ebit_s_ttm.head(4).sum()) if ebit_s_ttm is not None and len(ebit_s_ttm) >= 1 else None
+        int_ttm = abs(float(int_s_ttm.head(4).sum())) if int_s_ttm is not None and len(int_s_ttm) >= 1 else None
+        tax_ttm = float(tax_s_ttm.head(4).sum()) if tax_s_ttm is not None and len(tax_s_ttm) >= 1 else None
+        pretax_ttm = float(pretax_s_ttm.head(4).sum()) if pretax_s_ttm is not None and len(pretax_s_ttm) >= 1 else None
+        ebitda_ttm = float(ebitda_s_ttm.head(4).sum()) if ebitda_s_ttm is not None and len(ebitda_s_ttm) >= 1 else None
         ni_ttm = float(ni_s_ttm.head(4).sum()) if ni_s_ttm is not None and len(ni_s_ttm) >= 1 else None
         eps_ttm = float(eps_s_ttm.head(4).sum()) if eps_s_ttm is not None and len(eps_s_ttm) >= 4 else None
+        ocf_ttm = float(ocf_s_ttm.head(4).sum()) if ocf_s_ttm is not None and len(ocf_s_ttm) >= 1 else None
         fcf_ttm = float(fcf_s_ttm.head(4).sum()) if fcf_s_ttm is not None and len(fcf_s_ttm) >= 1 else None
 
+        # --- BALANCE TRIMESTRAL ---
         eq_s = _buscar_fila(df_bs, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
         assets_s = _buscar_fila(df_bs, ["Total Assets"])
         debt_s = _buscar_fila(df_bs, ["Total Debt", "Long Term Debt"])
+        cash_s = _buscar_fila(df_bs, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
         ca_s = _buscar_fila(df_bs, ["Current Assets"])
         cl_s = _buscar_fila(df_bs, ["Current Liabilities"])
         inv_s = _buscar_fila(df_bs, ["Inventory"])
@@ -88,11 +119,94 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
         equity = float(eq_s.iloc[0]) if eq_s is not None else None
         assets = float(assets_s.iloc[0]) if assets_s is not None else None
         debt = float(debt_s.iloc[0]) if debt_s is not None else None
+        cash = float(cash_s.iloc[0]) if cash_s is not None else 0.0
         curr_assets = float(ca_s.iloc[0]) if ca_s is not None else None
         curr_liab = float(cl_s.iloc[0]) if cl_s is not None else None
         inventory = float(inv_s.iloc[0]) if inv_s is not None else 0.0
         shares = float(shares_s.iloc[0]) if shares_s is not None else None
 
+        # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA (FASE 1) ---
+        # 1. Tasa impositiva efectiva y NOPAT para ROIC
+        tax_rate = 0.21
+        if tax_ttm is not None and pretax_ttm and pretax_ttm > 0:
+            tr_calc = tax_ttm / pretax_ttm
+            if 0 <= tr_calc <= 0.50:
+                tax_rate = tr_calc
+
+        roic_val = None
+        if ebit_ttm is not None and equity is not None:
+            nopat = ebit_ttm * (1.0 - tax_rate)
+            inv_capital = equity + (debt or 0.0) - cash
+            if inv_capital > 0:
+                roic_val = nopat / inv_capital
+
+        # Tendencia ROIC (Anual: último año vs primer año disponible)
+        tendencia_roic = "-"
+        try:
+            ebit_y = _buscar_fila(df_y, ["Operating Income", "EBIT"])
+            eq_y = _buscar_fila(df_bs_y, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
+            debt_y = _buscar_fila(df_bs_y, ["Total Debt", "Long Term Debt"])
+            cash_y = _buscar_fila(df_bs_y, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
+            if ebit_y is not None and eq_y is not None:
+                fechas_comunes = [c for c in ebit_y.index if c in eq_y.index]
+                if len(fechas_comunes) >= 2:
+                    roics_hist = []
+                    for c in fechas_comunes:
+                        ic_c = float(eq_y[c]) + (float(debt_y[c]) if debt_y is not None and c in debt_y.index else 0.0) - (float(cash_y[c]) if cash_y is not None and c in cash_y.index else 0.0)
+                        if ic_c > 0:
+                            roics_hist.append((float(ebit_y[c]) * (1.0 - tax_rate)) / ic_c)
+                    if len(roics_hist) >= 2:
+                        diff_roic = roics_hist[0] - roics_hist[-1]
+                        if diff_roic > 0.015:
+                            tendencia_roic = "Expansión ▲"
+                        elif diff_roic < -0.015:
+                            tendencia_roic = "Deterioro ▼"
+                        else:
+                            tendencia_roic = "Estable ●"
+        except:
+            pass
+
+        # 2. Operating Margin (%)
+        op_margin = info.get('operatingMargins')
+        if op_margin is None and ebit_ttm is not None and rev_ttm and rev_ttm > 0:
+            op_margin = ebit_ttm / rev_ttm
+
+        # 3. Cash Conversion (OCF / Net Income)
+        cash_conv = None
+        if ocf_ttm is not None and ni_ttm and ni_ttm > 0:
+            cash_conv = ocf_ttm / ni_ttm
+
+        # 4. Interest Coverage (EBIT / Interest Expense)
+        int_cov = None
+        if ebit_ttm is not None and int_ttm and int_ttm > 0:
+            int_cov = ebit_ttm / int_ttm
+
+        # 5. Net Debt / EBITDA
+        net_debt_ebitda = None
+        ebitda_ref = info.get('ebitda') or ebitda_ttm
+        if debt is not None and ebitda_ref and ebitda_ref > 0:
+            net_debt = debt - cash
+            net_debt_ebitda = net_debt / ebitda_ref
+
+        # 6. Dilución de Acciones (YoY)
+        dilucion_yoy = None
+        try:
+            shares_y = _buscar_fila(df_bs_y, ["Ordinary Shares Number", "Share Issued"])
+            if shares_y is not None and len(shares_y) >= 2 and shares_y.iloc[1] > 0:
+                dilucion_yoy = (float(shares_y.iloc[0]) / float(shares_y.iloc[1])) - 1.0
+        except:
+            pass
+
+        # 7. CAGRs Históricos (Anuales disponibles en yfinance)
+        rev_y = _buscar_fila(df_y, ["Total Revenue", "Operating Revenue"])
+        eps_y = _buscar_fila(df_y, ["Diluted EPS", "Basic EPS"])
+        fcf_y = _buscar_fila(df_cf_y, ["Free Cash Flow"])
+
+        rev_cagr = _calcular_cagr(rev_y)
+        eps_cagr = _calcular_cagr(eps_y)
+        fcf_cagr = _calcular_cagr(fcf_y)
+
+        # --- MÉTRICAS EXISTENTES CON FALLBACK ---
         v_justo = info.get('targetMeanPrice')
         upside = ((v_justo / p_actual) - 1) if p_actual and v_justo else None
 
@@ -166,12 +280,15 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
             "PER": per_val, "Forward P/E": info.get('forwardPE'),
             "PEG Ratio": info.get('pegRatio'), "EV/EBITDA": info.get('enterpriseToEbitda'),
             "Consenso (1-5)": info.get('recommendationMean'),
-            "Margen Neto (%)": margen_neto, "Gross Margin (%)": gross_margin,
+            "ROIC (%)": roic_val, "Tendencia ROIC": tendencia_roic,
+            "Gross Margin (%)": gross_margin, "Operating Margin (%)": op_margin, "Margen Neto (%)": margen_neto,
             "ROE (%)": roe_val, "ROA (%)": roa_val,
-            "FCF Yield (%)": fcf_yield, "Div Yield (%)": info.get('dividendYield'),
-            "Payout Ratio (%)": info.get('payoutRatio'), "Short Interest (%)": info.get('shortPercentOfFloat'),
-            "Debt/Equity": de_val,
-            "Current Ratio": cr_val, "Quick Ratio": qr_val
+            "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "Dilución Acciones (%)": dilucion_yoy,
+            "Interest Coverage": int_cov, "Net Debt / EBITDA": net_debt_ebitda,
+            "Debt/Equity": de_val, "Current Ratio": cr_val, "Quick Ratio": qr_val,
+            "Revenue CAGR (%)": rev_cagr, "EPS CAGR (%)": eps_cagr, "FCF CAGR (%)": fcf_cagr,
+            "Div Yield (%)": info.get('dividendYield'),
+            "Payout Ratio (%)": info.get('payoutRatio'), "Short Interest (%)": info.get('shortPercentOfFloat')
         })
 
         rsi_val, dist_sma, dist_ath, estado_rsi = None, None, None, "Neutral"
@@ -210,13 +327,12 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v4_eps_fallback"):
                     fila_r = {"Ticker": ticker}
                     for i, v in enumerate(rev_s):
                         if i < len(fechas_headers): fila_r[fechas_headers[i]] = v
-                    if len(rev_s) == 5:
+                    if len(rev_s) == 5 and rev_s.iloc[0] != 0:
                         r_growth = (rev_s.iloc[-1] - rev_s.iloc[0]) / abs(rev_s.iloc[0])
                         icon_r = '<span style="color:#2ecca6;">▲</span>' if r_growth > 0.05 else '<span style="color:#ff6b6b;">▼</span>' if r_growth < -0.05 else '<span style="color:#ffd54f;">●</span>'
                     fila_r["Tendencia"] = icon_r
                     datos_revenue.append(fila_r)
 
-                # Extracción de EPS con respaldo automático desde Net Income / Acciones
                 eps_s = _buscar_fila(df_q, ["Basic EPS", "Diluted EPS", "BasicEps"])
                 if eps_s is None and ni_s_ttm is not None:
                     acciones_ref = shares or (info.get('sharesOutstanding'))
