@@ -14,6 +14,19 @@ def _buscar_fila(df, candidatos):
                 return s
     return None
 
+def _obtener_serie_ingresos(df_q):
+    """Obtiene serie trimestral de ingresos con fallback a Gross Profit + Cost Of Revenue."""
+    rev_s = _buscar_fila(df_q, ["Total Revenue", "Operating Revenue"])
+    if rev_s is not None and not rev_s.empty:
+        return rev_s
+    gp_s = _buscar_fila(df_q, ["Gross Profit"])
+    cost_s = _buscar_fila(df_q, ["Reconciled Cost Of Revenue", "Cost Of Revenue"])
+    if gp_s is not None and cost_s is not None:
+        fechas_comunes = [c for c in gp_s.index if c in cost_s.index]
+        if fechas_comunes:
+            return pd.Series([float(gp_s[c]) + float(cost_s[c]) for c in fechas_comunes], index=fechas_comunes)
+    return None
+
 def _calcular_cagr(serie_anual):
     """Calcula el CAGR usando la serie anual ordenada del más reciente al más antiguo."""
     if serie_anual is None or len(serie_anual) < 2:
@@ -46,7 +59,7 @@ def _obtener_info_resiliente(ticker, max_reintentos=2):
     return accion, info
 
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resiliente_fix"):
+def descargar_datos_mercado(lista_tickers, _schema_version="v7_rev_fallback_completo"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -96,7 +109,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resilient
         except: df_cf_y = pd.DataFrame()
 
         # --- SERIES TRIMESTRALES (TTM) ---
-        rev_s_ttm = _buscar_fila(df_q, ["Total Revenue", "Operating Revenue"])
+        rev_s_ttm = _obtener_serie_ingresos(df_q)
         gp_s_ttm = _buscar_fila(df_q, ["Gross Profit"])
         ebit_s_ttm = _buscar_fila(df_q, ["Operating Income", "EBIT"])
         int_s_ttm = _buscar_fila(df_q, ["Interest Expense", "Interest Expense Non Operating"])
@@ -204,8 +217,8 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resilient
         except:
             pass
 
-        # --- CAGRs HISTÓRICOS CON RESPALDO PARA EPS ---
-        rev_y = _buscar_fila(df_y, ["Total Revenue", "Operating Revenue"])
+        # --- CAGRs HISTÓRICOS CON RESPALDO PARA INGRESOS Y EPS ---
+        rev_y = _obtener_serie_ingresos(df_y)
         eps_y = _buscar_fila(df_y, ["Diluted EPS", "Basic EPS", "BasicEps"])
         if eps_y is None:
             ni_y = _buscar_fila(df_y, ["Net Income", "Net Income Common Stockholders"])
@@ -339,8 +352,8 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v6_hibrido_resilient
                     for idx, d in enumerate(df_q.columns[:5][::-1]):
                         fechas_headers.append(f"Trim {5-idx}<br><small style='color:#888;'>{d.strftime('%m/%y')}</small>")
 
-                if "Total Revenue" in df_q.index:
-                    rev_s = df_q.loc["Total Revenue"].head(5).iloc[::-1]
+                if rev_s_ttm is not None and not rev_s_ttm.empty:
+                    rev_s = rev_s_ttm.head(5).iloc[::-1]
                     fila_r = {"Ticker": ticker}
                     for i, v in enumerate(rev_s):
                         if i < len(fechas_headers): fila_r[fechas_headers[i]] = v
