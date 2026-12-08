@@ -20,7 +20,7 @@ from data.news import (
     obtener_eventos_macro_eeuu
 )
 
-APP_VERSION = "v17.0 - Fundamental Funnel Engine"
+APP_VERSION = "v17.1 - Fundamental Funnel & SEC Fallback"
 
 inyectar_css()
 
@@ -51,18 +51,28 @@ st.markdown(f"""
     </div>
 """, unsafe_allow_html=True)
 
-col1, col2 = st.columns([4, 1])
-with col1: tickers_raw = st.text_input("Tickers (separados por coma):", "BP, CVX, ET, PBR, TEN, VIST, XOM, AAPL.BA, MSFT.BA, NVDA.BA")
+col1, col2, col3 = st.columns([3.6, 1.1, 0.9])
+with col1:
+    tickers_raw = st.text_input("Tickers (separados por coma):", "BP, CVX, ET, PBR, TEN, VIST, XOM, AAPL.BA, MSFT.BA, NVDA.BA")
 with col2:
     st.write("")
     st.write("")
     btn_analizar = st.button("Sincronizar Datos 🔄", use_container_width=True, type="primary")
+with col3:
+    st.write("")
+    st.write("")
+    btn_limpiar = st.button("Limpiar Caché 🧹", use_container_width=True)
+
+if btn_limpiar:
+    st.cache_data.clear()
+    st.session_state.datos_cargados = False
+    st.toast("Memoria caché limpiada. Presiona 'Sincronizar Datos 🔄' para descargar datos frescos.", icon="🧹")
 
 def corregir_ticker(t): return "BRK-B" if t == "BRKB" else "BRK-A" if t == "BRKA" else t
 
 if btn_analizar and tickers_raw:
     lista_tickers = [corregir_ticker(t.strip().upper()) for t in tickers_raw.split(",") if t.strip()][:30]
-    with st.spinner('Procesando lógica institucional y embudo fundamental...'):
+    with st.spinner('Procesando lógica institucional, sesión Chrome y respaldo SEC EDGAR...'):
         tupla_tickers = tuple(lista_tickers)
         df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tupla_tickers)
         if df_fun is not None:
