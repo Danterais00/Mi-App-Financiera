@@ -83,11 +83,12 @@ def _formatear_snapshot_indicadores(d):
 
 def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
     """
-    Opción 2 (Filtro Híbrido):
-      - Nivel 1 (Calidad, Caja y Solvencia): Eliminatorio estricto.
-      - Nivel 2 (Tracción y Valoración DCF): Flexible (no expulsa empresas de calidad por precio,
-        sino que penaliza puntaje y advierte en el dictamen si está cara / en zona de espera).
-      - Nivel 3 (Foso Económico y Contexto): Complementa el ranking Top 5.
+    Opción 2 (Filtro Híbrido) con Re-escalado Proporcional por Datos Disponibles:
+      - Nivel 1 (Calidad, Caja y Solvencia): Eliminatorio estricto. Puntaje re-escalado a 40 pts
+        según los indicadores realmente disponibles (no penaliza con 0 la ausencia de dato).
+      - Nivel 2 (Tracción y Valoración DCF): Flexible (no expulsa empresas de calidad por precio).
+        Puntaje re-escalado a 40 pts según los indicadores disponibles.
+      - Nivel 3 (Asignación de Capital y Contexto): Re-escalado a 20 pts.
     """
     es_agresivo = "Agresivo" in modo_estrategia
     mapa = {d["Ticker"]: d for d in df_fun}
@@ -150,31 +151,40 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
             })
             continue
 
-        # Puntaje Nivel 1 (0 a 40 pts)
-        score_n1 = 0.0
+        # Puntaje Nivel 1 Re-escalado (sobre indicadores disponibles -> 0 a 40 pts)
+        n1_ganados, n1_posibles = 0.0, 0.0
+
         if roic is not None:
-            score_n1 += min(12.0, max(0.0, (roic / 0.20) * 10.0))
-        if "Expansión" in tend_roic:
-            score_n1 += 3.0
-        elif "Deterioro" in tend_roic:
-            score_n1 -= 2.0
-        if op_m is not None and op_m > 0.10:
-            score_n1 += min(7.0, (op_m / 0.25) * 7.0)
-        if cash_conv is not None and cash_conv >= 0.90:
-            score_n1 += 6.0
-        elif cash_conv is not None and cash_conv >= 0.75:
-            score_n1 += 3.0
-        if int_cov is None or int_cov >= 5.0:
-            score_n1 += 6.0
-        elif int_cov >= 3.0:
-            score_n1 += 3.0
-        if nd_ebitda is None or nd_ebitda <= 1.5:
-            score_n1 += 6.0
-        elif nd_ebitda <= 2.5:
-            score_n1 += 3.0
+            n1_posibles += 12.0
+            n1_ganados += min(12.0, max(0.0, (roic / 0.20) * 10.0))
+        if tend_roic != "-":
+            n1_posibles += 3.0
+            if "Expansión" in tend_roic: n1_ganados += 3.0
+            elif "Estable" in tend_roic: n1_ganados += 1.5
+        if op_m is not None:
+            n1_posibles += 7.0
+            if op_m > 0.05:
+                n1_ganados += min(7.0, (op_m / 0.25) * 7.0)
+        if cash_conv is not None:
+            n1_posibles += 6.0
+            if cash_conv >= 0.90: n1_ganados += 6.0
+            elif cash_conv >= 0.75: n1_ganados += 4.0
+            elif cash_conv >= 0.55: n1_ganados += 2.0
+        if int_cov is not None:
+            n1_posibles += 6.0
+            if int_cov >= 5.0: n1_ganados += 6.0
+            elif int_cov >= 3.0: n1_ganados += 3.5
+            else: n1_ganados += 1.5
+        if nd_ebitda is not None:
+            n1_posibles += 6.0
+            if nd_ebitda <= 1.5: n1_ganados += 6.0
+            elif nd_ebitda <= 2.5: n1_ganados += 3.5
+            else: n1_ganados += 1.5
+
+        score_n1 = (n1_ganados / n1_posibles) * 40.0 if n1_posibles > 0 else 20.0
 
         # =========================================================
-        # NIVEL 2: TRACCIÓN Y VALORACIÓN HÍBRIDA (FLEXIBLE)
+        # NIVEL 2: TRACCIÓN Y VALORACIÓN HÍBRIDA RE-ESCALADA (0 a 40 pts)
         # =========================================================
         rev_cagr = _v(d.get("Revenue CAGR (%)"))
         eps_cagr = _v(d.get("EPS CAGR (%)"))
@@ -187,56 +197,77 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         wacc_est = 0.043 + (beta if beta and 0.4 <= beta <= 2.2 else 1.0) * 0.052
         dcf = calcular_dcf_3_escenarios(d, wacc_base=wacc_est)
 
-        score_n2 = 4.0  # Base por aprobar Nivel 1
-        # Tracción
-        if rev_cagr is not None and rev_cagr > 0.05:
-            score_n2 += min(8.0, rev_cagr * 50.0)
-        if eps_cagr is not None and eps_cagr > 0.07:
-            score_n2 += min(7.0, eps_cagr * 40.0)
-        if fcf_cagr is not None and fcf_cagr > 0.05:
-            score_n2 += 4.0
+        n2_ganados, n2_posibles = 0.0, 0.0
 
-        # Valoración Relativa
-        if fcf_yield is not None and fcf_yield > 0.03:
-            score_n2 += min(6.0, fcf_yield * 100.0)
-        if ev_ebitda is not None and 0 < ev_ebitda < 14:
-            score_n2 += 4.0
-        if fwd_pe is not None and 0 < fwd_pe < (24 if es_agresivo else 18):
-            score_n2 += 3.0
-        if peg is not None and 0 < peg <= 1.5:
-            score_n2 += 3.0
-
-        # Margen de seguridad DCF (en modo híbrido ajusta puntaje sin expulsar)
-        if dcf:
+        if rev_cagr is not None:
+            n2_posibles += 8.0
+            if rev_cagr > 0.02:
+                n2_ganados += min(8.0, rev_cagr * 55.0)
+        if eps_cagr is not None:
+            n2_posibles += 7.0
+            if eps_cagr > 0.03:
+                n2_ganados += min(7.0, eps_cagr * 45.0)
+        if fcf_cagr is not None:
+            n2_posibles += 5.0
+            if fcf_cagr > 0.03:
+                n2_ganados += min(5.0, fcf_cagr * 40.0)
+        if fcf_yield is not None:
+            n2_posibles += 6.0
+            if fcf_yield > 0.01:
+                n2_ganados += min(6.0, fcf_yield * 110.0)
+        if ev_ebitda is not None and ev_ebitda > 0:
+            n2_posibles += 4.0
+            if ev_ebitda < 14: n2_ganados += 4.0
+            elif ev_ebitda < 20: n2_ganados += 2.0
+        if fwd_pe is not None and fwd_pe > 0:
+            n2_posibles += 4.0
+            lim_pe = 24 if es_agresivo else 18
+            if fwd_pe < lim_pe: n2_ganados += 4.0
+            elif fwd_pe < lim_pe * 1.4: n2_ganados += 2.0
+        if peg is not None and peg > 0:
+            n2_posibles += 4.0
+            if peg <= 1.2: n2_ganados += 4.0
+            elif peg <= 2.0: n2_ganados += 2.0
+        if dcf is not None:
+            n2_posibles += 6.0
             ms = dcf["margen_seguridad"]
-            if ms >= 15.0:
-                score_n2 += 6.0
-            elif ms >= 0.0:
-                score_n2 += 3.0
-            elif ms < -25.0:
-                score_n2 = max(0.0, score_n2 - 4.0)
+            if ms >= 15.0: n2_ganados += 6.0
+            elif ms >= 0.0: n2_ganados += 4.0
+            elif ms >= -20.0: n2_ganados += 2.0
 
-        score_n2 = min(40.0, score_n2)
+        score_n2 = (n2_ganados / n2_posibles) * 40.0 if n2_posibles > 0 else 20.0
 
         # =========================================================
-        # NIVEL 3: ASIGNACIÓN DE CAPITAL Y CONTEXTO (0 a 20 pts)
+        # NIVEL 3: ASIGNACIÓN DE CAPITAL Y CONTEXTO RE-ESCALADO (0 a 20 pts)
         # =========================================================
-        score_n3 = 8.0
+        n3_ganados, n3_posibles = 4.0, 6.0  # Base institucional por solidez
         payout = _v(d.get("Payout Ratio (%)"))
         div_y = _v(d.get("Div Yield (%)"))
         short_i = _v(d.get("Short Interest (%)"))
         upside = _v(d.get("Upside (%)"))
 
-        if dilucion is not None and dilucion < -0.005:
-            score_n3 += 4.0
-        if payout is not None and 0 < payout <= 0.65:
-            score_n3 += 3.0
-        if not es_agresivo and div_y is not None and div_y >= 0.02:
-            score_n3 += 3.0
-        if upside is not None and upside > 0.10:
-            score_n3 += 2.0
-        if short_i is not None and short_i > 0.12:
-            score_n3 -= 3.0
+        if dilucion is not None:
+            n3_posibles += 4.0
+            if dilucion < -0.005: n3_ganados += 4.0
+            elif dilucion <= 0.015: n3_ganados += 2.5
+        if payout is not None:
+            n3_posibles += 3.0
+            if 0 <= payout <= 0.65: n3_ganados += 3.0
+            elif payout <= 0.85: n3_ganados += 1.5
+        if not es_agresivo and div_y is not None:
+            n3_posibles += 4.0
+            if div_y >= 0.025: n3_ganados += 4.0
+            elif div_y >= 0.012: n3_ganados += 2.0
+        if upside is not None:
+            n3_posibles += 4.0
+            if upside >= 0.15: n3_ganados += 4.0
+            elif upside > 0.0: n3_ganados += 2.0
+        if short_i is not None:
+            n3_posibles += 3.0
+            if short_i < 0.05: n3_ganados += 3.0
+            elif short_i < 0.10: n3_ganados += 1.5
+
+        score_n3 = (n3_ganados / n3_posibles) * 20.0 if n3_posibles > 0 else 10.0
 
         score_total = round(min(100.0, max(0.0, score_n1 + score_n2 + score_n3)), 1)
 
