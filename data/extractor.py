@@ -1,8 +1,171 @@
 import time
+import requests
 import yfinance as yf
 import pandas as pd
 import numpy as np
 import streamlit as st
+
+try:
+    from curl_cffi import requests as curl_requests
+    HAS_CURL_CFFI = True
+except ImportError:
+    HAS_CURL_CFFI = False
+
+SEC_HEADERS = {
+    "User-Agent": "SmartInvestResearch/1.0 (contact@smartinvest-app.org)",
+    "Accept-Encoding": "gzip, deflate"
+}
+
+def _crear_sesion_yahoo():
+    """Crea una sesión con huella de navegador real (Chrome) para evitar bloqueos 401/429."""
+    if HAS_CURL_CFFI:
+        try:
+            return curl_requests.Session(impersonate="chrome")
+        except Exception:
+            pass
+    s = requests.Session()
+    s.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    })
+    return s
+
+def _obtener_info_resiliente(ticker, sesion, max_reintentos=3):
+    """Obtiene accion.info regenerando la sesión Chrome si Yahoo rechaza el crumb (401)."""
+    accion = yf.Ticker(ticker, session=sesion)
+    info = {}
+    for intento in range(max_reintentos):
+        try:
+            raw = accion.info
+            if isinstance(raw, dict) and len(raw) > 5 and (
+                raw.get('longName') or raw.get('shortName') or
+                raw.get('currentPrice') or raw.get('regularMarketPrice')
+            ):
+                info = raw
+                break
+        except Exception:
+            pass
+        if intento < max_reintentos - 1:
+            time.sleep(0.8 * (intento + 1))
+            sesion = _crear_sesion_yahoo()
+            accion = yf.Ticker(ticker, session=sesion)
+    return accion, info, sesion
+
+@st.cache_data(ttl=86400)
+def _cargar_mapa_cik_sec():
+    """Descarga el directorio oficial Ticker -> CIK de la SEC (EE.UU.)."""
+    try:
+        r = requests.get("https://www.sec.gov/files/company_tickers.json", headers=SEC_HEADERS, timeout=10)
+        if r.status_code == 200:
+            data = r.json()
+            mapa = {}
+            for item in data.values():
+                t = str(item.get("ticker", "")).upper().strip()
+                cik = str(item.get("cik_str", "")).zfill(10)
+                if t and cik:
+                    mapa[t] = {
+                        "cik": cik,
+                        "title": item.get("title", t)
+                    }
+            return mapa
+    except Exception:
+        pass
+    return {}
+
+def _extraer_serie_anual_sec(facts_us_gaap, tags):
+    """Extrae serie anual (10-K / 20-F) ordenada del año más reciente al más antiguo desde SEC EDGAR."""
+    for tag in tags:
+        nodo = facts_us_gaap.get(tag)
+        if not nodo:
+            continue
+        units = nodo.get("units", {})
+        valores = units.get("USD") or units.get("shares") or units.get("USD/shares")
+        if not valores:
+            continue
+        anuales = {}
+        for v in valores:
+            form = str(v.get("form", ""))
+            fp = str(v.get("fp", ""))
+            val = v.get("val")
+            end = str(v.get("end", ""))
+            start = str(v.get("start", ""))
+            if val is None or not end:
+                continue
+            if form in ("10-K", "20-F", "40-F") and fp == "FY":
+                # Si es flujo (tiene start y end), verificar que cubra ~1 año (>300 días)
+                if start:
+                    try:
+                        dias = (pd.to_datetime(end) - pd.to_datetime(start)).days
+                        if dias < 300:
+                            continue
+                    except Exception:
+                        pass
+                yr = end[:4]
+                anuales[yr] = float(val)
+        if anuales:
+            ordenados = sorted(anuales.items(), key=lambda x: x[0], reverse=True)
+            return pd.Series([x[1] for x in ordenados], index=[x[0] for x in ordenados])
+    return None
+
+def _obtener_respaldo_sec_edgar(ticker):
+    """Plan B Oficial: Extrae datos contables reales desde SEC EDGAR cuando Yahoo bloquea."""
+    ticker_limpio = ticker.replace(".BA", "").replace("-", ".")
+    mapa = _cargar_mapa_cik_sec()
+    meta = mapa.get(ticker_limpio) or mapa.get(ticker)
+    if not meta:
+        return None
+    try:
+        url = f"https://data.sec.gov/api/xbrl/companyfacts/CIK{meta['cik']}.json"
+        r = requests.get(url, headers=SEC_HEADERS, timeout=12)
+        if r.status_code != 200:
+            return None
+        facts = r.json().get("facts", {})
+        gaap = facts.get("us-gaap") or facts.get("ifrs-full") or {}
+        if not gaap:
+            return None
+
+        rev_s = _extraer_serie_anual_sec(gaap, [
+            "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+            "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "Revenue"
+        ])
+        gp_s = _extraer_serie_anual_sec(gaap, ["GrossProfit"])
+        ebit_s = _extraer_serie_anual_sec(gaap, ["OperatingIncomeLoss", "ProfitLossFromOperatingActivities"])
+        ni_s = _extraer_serie_anual_sec(gaap, ["NetIncomeLoss", "ProfitLoss"])
+        ocf_s = _extraer_serie_anual_sec(gaap, ["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"])
+        capex_s = _extraer_serie_anual_sec(gaap, ["PaymentsToAcquirePropertyPlantAndEquipment", "CapitalExpenditure"])
+        eq_s = _extraer_serie_anual_sec(gaap, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Equity"])
+        assets_s = _extraer_serie_anual_sec(gaap, ["Assets"])
+        debt_s = _extraer_serie_anual_sec(gaap, ["LongTermDebtNoncurrent", "LongTermDebt", "DebtCurrent"])
+        cash_s = _extraer_serie_anual_sec(gaap, ["CashAndCashEquivalentsAtCarryingValue", "CashAndCashEquivalents"])
+        ca_s = _extraer_serie_anual_sec(gaap, ["AssetsCurrent"])
+        cl_s = _extraer_serie_anual_sec(gaap, ["LiabilitiesCurrent"])
+        shares_s = _extraer_serie_anual_sec(gaap, ["CommonStockSharesOutstanding", "WeightedAverageNumberOfDilutedSharesOutstanding"])
+        eps_s = _extraer_serie_anual_sec(gaap, ["EarningsPerShareDiluted", "EarningsPerShareBasic"])
+
+        fcf_s = None
+        if ocf_s is not None and capex_s is not None:
+            comunes = [c for c in ocf_s.index if c in capex_s.index]
+            if comunes:
+                fcf_s = pd.Series([float(ocf_s[c]) - abs(float(capex_s[c])) for c in comunes], index=comunes)
+
+        return {
+            "empresa": meta["title"],
+            "rev_s": rev_s,
+            "gp_s": gp_s,
+            "ebit_s": ebit_s,
+            "ni_s": ni_s,
+            "ocf_s": ocf_s,
+            "fcf_s": fcf_s,
+            "eq_s": eq_s,
+            "assets_s": assets_s,
+            "debt_s": debt_s,
+            "cash_s": cash_s,
+            "ca_s": ca_s,
+            "cl_s": cl_s,
+            "shares_s": shares_s,
+            "eps_s": eps_s
+        }
+    except Exception:
+        return None
 
 def _buscar_fila(df, candidatos):
     if df is None or df.empty:
@@ -67,7 +230,7 @@ def _calcular_cagr(serie_anual):
         return (v_final / v_inicial) ** (1.0 / n_periodos) - 1.0
     return None
 
-def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx):
+def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx, sesion):
     """Obtiene el tipo de cambio para convertir estados financieros a la moneda de cotización."""
     if not moneda_origen or not moneda_destino or moneda_origen == moneda_destino:
         return 1.0
@@ -75,13 +238,13 @@ def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx):
     if par in cache_fx:
         return cache_fx[par]
     try:
-        hist_fx = yf.Ticker(par).history(period="5d")['Close'].dropna()
+        hist_fx = yf.Ticker(par, session=sesion).history(period="5d")['Close'].dropna()
         if not hist_fx.empty:
             rate = float(hist_fx.iloc[-1])
             if rate > 0:
                 cache_fx[par] = rate
                 return rate
-    except:
+    except Exception:
         pass
     cache_fx[par] = 1.0
     return 1.0
@@ -104,7 +267,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual):
                 dy = div_12m / p_actual
                 if 0 < dy < 0.35:
                     return dy
-    except:
+    except Exception:
         pass
     raw_dy = info.get('dividendYield')
     if raw_dy is not None and not pd.isna(raw_dy):
@@ -114,25 +277,8 @@ def _calcular_div_yield_fiel(accion, info, p_actual):
         return val if 0 <= val < 0.35 else None
     return 0.0 if raw_dy == 0 else None
 
-def _obtener_info_resiliente(ticker, max_reintentos=2):
-    """Obtiene accion.info con reintento y pausa breve para evitar bloqueo por ráfaga en Yahoo Finance."""
-    accion = yf.Ticker(ticker)
-    info = {}
-    for intento in range(max_reintentos):
-        try:
-            raw = accion.info
-            if isinstance(raw, dict) and len(raw) > 5 and (raw.get('longName') or raw.get('shortName') or raw.get('currentPrice') or raw.get('regularMarketPrice')):
-                info = raw
-                break
-        except:
-            pass
-        if intento < max_reintentos - 1:
-            time.sleep(0.6)
-            accion = yf.Ticker(ticker)
-    return accion, info
-
 @st.cache_data(ttl=21600)
-def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_ocf_anual"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v10_chrome_sec_resiliente"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -140,24 +286,30 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
     analisis_completo = {}
     fechas_headers = []
     cache_fx = {}
+    info_validos = 0
+
+    sesion = _crear_sesion_yahoo()
 
     retornos_spy = None
     try:
-        hist_spy = yf.Ticker("SPY").history(period="1y")['Close']
+        hist_spy = yf.Ticker("SPY", session=sesion).history(period="1y")['Close']
         if len(hist_spy) > 60:
             retornos_spy = hist_spy.pct_change().dropna()
-    except:
+    except Exception:
         pass
 
     for idx_t, ticker in enumerate(lista_tickers):
         if idx_t > 0:
-            time.sleep(0.30)
+            time.sleep(0.45)
 
-        accion, info = _obtener_info_resiliente(ticker)
+        accion, info, sesion = _obtener_info_resiliente(ticker, sesion)
+        yahoo_ok = isinstance(info, dict) and len(info) > 5
+        if yahoo_ok:
+            info_validos += 1
 
         try:
             hist = accion.history(period="max")
-        except:
+        except Exception:
             hist = pd.DataFrame()
 
         p_actual = info.get('currentPrice') or info.get('regularMarketPrice') or info.get('previousClose')
@@ -167,27 +319,31 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         if not p_actual or pd.isna(p_actual):
             continue
 
-        # Conversión de divisa para ADRs / empresas que reportan en moneda extranjera
-        trade_curr = info.get('currency') or 'USD'
-        fin_curr = info.get('financialCurrency') or trade_curr
-        fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx)
+        trade_curr = info.get('currency') or ('ARS' if ticker.endswith('.BA') else 'USD')
+        fin_curr = info.get('financialCurrency') or ('USD' if ticker.endswith('.BA') else trade_curr)
+        fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx, sesion)
 
-        # Estados financieros trimestrales y anuales
+        # Estados financieros Yahoo
         try: df_q = accion.quarterly_financials
-        except: df_q = pd.DataFrame()
+        except Exception: df_q = pd.DataFrame()
         try: df_bs = accion.quarterly_balance_sheet
-        except: df_bs = pd.DataFrame()
+        except Exception: df_bs = pd.DataFrame()
         try: df_cf = accion.quarterly_cashflow
-        except: df_cf = pd.DataFrame()
+        except Exception: df_cf = pd.DataFrame()
 
         try: df_y = accion.financials
-        except: df_y = pd.DataFrame()
+        except Exception: df_y = pd.DataFrame()
         try: df_bs_y = accion.balance_sheet
-        except: df_bs_y = pd.DataFrame()
+        except Exception: df_bs_y = pd.DataFrame()
         try: df_cf_y = accion.cashflow
-        except: df_cf_y = pd.DataFrame()
+        except Exception: df_cf_y = pd.DataFrame()
 
-        # --- SERIES TRIMESTRALES CON RESPALDO ANUAL ---
+        # Plan B SEC EDGAR si Yahoo no devolvió balances/info completos
+        sec_data = None
+        if (df_q is None or df_q.empty) and (df_y is None or df_y.empty):
+            sec_data = _obtener_respaldo_sec_edgar(ticker)
+
+        # --- SERIES TRIMESTRALES CON RESPALDO ANUAL Y SEC EDGAR ---
         rev_s_ttm = _obtener_serie_ingresos(df_q)
         gp_s_ttm = _buscar_fila(df_q, ["Gross Profit"])
         ebit_s_ttm = _buscar_fila(df_q, ["Operating Income", "EBIT"])
@@ -198,7 +354,6 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         ni_s_ttm = _buscar_fila(df_q, ["Net Income", "Net Income Common Stockholders"])
         eps_s_ttm = _buscar_fila(df_q, ["Basic EPS", "Diluted EPS", "BasicEps"])
 
-        # Reconstrucción de OCF y FCF (Trimestral -> Respaldo Anual)
         ocf_s_ttm = _obtener_serie_ocf(df_cf)
         fcf_s_ttm = _obtener_serie_fcf(df_cf)
         ocf_y_s = _obtener_serie_ocf(df_cf_y)
@@ -209,13 +364,20 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
             rev_y_tmp = _obtener_serie_ingresos(df_y)
             if rev_y_tmp is not None and not rev_y_tmp.empty:
                 rev_ttm = float(rev_y_tmp.iloc[0])
+            elif sec_data and sec_data.get("rev_s") is not None:
+                rev_ttm = float(sec_data["rev_s"].iloc[0])
 
         gp_ttm = float(gp_s_ttm.head(4).sum()) if gp_s_ttm is not None and len(gp_s_ttm) >= 1 else None
+        if gp_ttm is None and sec_data and sec_data.get("gp_s") is not None:
+            gp_ttm = float(sec_data["gp_s"].iloc[0])
+
         ebit_ttm = float(ebit_s_ttm.head(4).sum()) if ebit_s_ttm is not None and len(ebit_s_ttm) >= 1 else None
         if ebit_ttm is None:
             ebit_y_tmp = _buscar_fila(df_y, ["Operating Income", "EBIT"])
             if ebit_y_tmp is not None and not ebit_y_tmp.empty:
                 ebit_ttm = float(ebit_y_tmp.iloc[0])
+            elif sec_data and sec_data.get("ebit_s") is not None:
+                ebit_ttm = float(sec_data["ebit_s"].iloc[0])
 
         int_ttm = abs(float(int_s_ttm.head(4).sum())) if int_s_ttm is not None and len(int_s_ttm) >= 1 else None
         tax_ttm = float(tax_s_ttm.head(4).sum()) if tax_s_ttm is not None and len(tax_s_ttm) >= 1 else None
@@ -227,18 +389,26 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
             ni_y_tmp = _buscar_fila(df_y, ["Net Income", "Net Income Common Stockholders"])
             if ni_y_tmp is not None and not ni_y_tmp.empty:
                 ni_ttm = float(ni_y_tmp.iloc[0])
+            elif sec_data and sec_data.get("ni_s") is not None:
+                ni_ttm = float(sec_data["ni_s"].iloc[0])
 
         eps_ttm = float(eps_s_ttm.head(4).sum()) if eps_s_ttm is not None and len(eps_s_ttm) >= 4 else None
+        if eps_ttm is None and sec_data and sec_data.get("eps_s") is not None:
+            eps_ttm = float(sec_data["eps_s"].iloc[0])
 
         ocf_ttm = float(ocf_s_ttm.head(4).sum()) if ocf_s_ttm is not None and len(ocf_s_ttm) >= 1 else None
         if ocf_ttm is None and ocf_y_s is not None and not ocf_y_s.empty:
             ocf_ttm = float(ocf_y_s.iloc[0])
+        elif ocf_ttm is None and sec_data and sec_data.get("ocf_s") is not None:
+            ocf_ttm = float(sec_data["ocf_s"].iloc[0])
 
         fcf_ttm = float(fcf_s_ttm.head(4).sum()) if fcf_s_ttm is not None and len(fcf_s_ttm) >= 1 else None
         if fcf_ttm is None and fcf_y_s is not None and not fcf_y_s.empty:
             fcf_ttm = float(fcf_y_s.iloc[0])
+        elif fcf_ttm is None and sec_data and sec_data.get("fcf_s") is not None:
+            fcf_ttm = float(sec_data["fcf_s"].iloc[0])
 
-        # --- BALANCE TRIMESTRAL CON RESPALDO ANUAL ---
+        # --- BALANCE TRIMESTRAL CON RESPALDO ANUAL Y SEC EDGAR ---
         bs_ref = df_bs if (df_bs is not None and not df_bs.empty) else df_bs_y
         eq_s = _buscar_fila(bs_ref, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
         assets_s = _buscar_fila(bs_ref, ["Total Assets"])
@@ -249,14 +419,14 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         inv_s = _buscar_fila(bs_ref, ["Inventory"])
         shares_s = _buscar_fila(bs_ref, ["Ordinary Shares Number", "Share Issued"])
 
-        equity = float(eq_s.iloc[0]) if eq_s is not None else None
-        assets = float(assets_s.iloc[0]) if assets_s is not None else None
-        debt = float(debt_s.iloc[0]) if debt_s is not None else None
-        cash = float(cash_s.iloc[0]) if cash_s is not None else 0.0
-        curr_assets = float(ca_s.iloc[0]) if ca_s is not None else None
-        curr_liab = float(cl_s.iloc[0]) if cl_s is not None else None
+        equity = float(eq_s.iloc[0]) if eq_s is not None else (float(sec_data["eq_s"].iloc[0]) if sec_data and sec_data.get("eq_s") is not None else None)
+        assets = float(assets_s.iloc[0]) if assets_s is not None else (float(sec_data["assets_s"].iloc[0]) if sec_data and sec_data.get("assets_s") is not None else None)
+        debt = float(debt_s.iloc[0]) if debt_s is not None else (float(sec_data["debt_s"].iloc[0]) if sec_data and sec_data.get("debt_s") is not None else None)
+        cash = float(cash_s.iloc[0]) if cash_s is not None else (float(sec_data["cash_s"].iloc[0]) if sec_data and sec_data.get("cash_s") is not None else 0.0)
+        curr_assets = float(ca_s.iloc[0]) if ca_s is not None else (float(sec_data["ca_s"].iloc[0]) if sec_data and sec_data.get("ca_s") is not None else None)
+        curr_liab = float(cl_s.iloc[0]) if cl_s is not None else (float(sec_data["cl_s"].iloc[0]) if sec_data and sec_data.get("cl_s") is not None else None)
         inventory = float(inv_s.iloc[0]) if inv_s is not None else 0.0
-        shares = float(shares_s.iloc[0]) if shares_s is not None else None
+        shares = float(shares_s.iloc[0]) if shares_s is not None else (float(sec_data["shares_s"].iloc[0]) if sec_data and sec_data.get("shares_s") is not None else None)
 
         # --- CÁLCULOS DE CALIDAD, CAJA Y SOLVENCIA ---
         tax_rate = 0.21
@@ -275,9 +445,14 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         tendencia_roic = "-"
         try:
             ebit_y = _buscar_fila(df_y, ["Operating Income", "EBIT"])
+            if ebit_y is None and sec_data: ebit_y = sec_data.get("ebit_s")
             eq_y = _buscar_fila(df_bs_y, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
+            if eq_y is None and sec_data: eq_y = sec_data.get("eq_s")
             debt_y = _buscar_fila(df_bs_y, ["Total Debt", "Long Term Debt"])
+            if debt_y is None and sec_data: debt_y = sec_data.get("debt_s")
             cash_y = _buscar_fila(df_bs_y, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"])
+            if cash_y is None and sec_data: cash_y = sec_data.get("cash_s")
+
             if ebit_y is not None and eq_y is not None:
                 fechas_comunes = [c for c in ebit_y.index if c in eq_y.index]
                 if len(fechas_comunes) >= 2:
@@ -294,7 +469,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
                             tendencia_roic = "Deterioro ▼"
                         else:
                             tendencia_roic = "Estable ●"
-        except:
+        except Exception:
             pass
 
         op_margin = info.get('operatingMargins')
@@ -317,17 +492,26 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
 
         dilucion_yoy = None
         shares_y = _buscar_fila(df_bs_y, ["Ordinary Shares Number", "Share Issued"])
+        if shares_y is None and sec_data:
+            shares_y = sec_data.get("shares_s")
         try:
             if shares_y is not None and len(shares_y) >= 2 and shares_y.iloc[1] > 0:
                 dilucion_yoy = (float(shares_y.iloc[0]) / float(shares_y.iloc[1])) - 1.0
-        except:
+        except Exception:
             pass
 
-        # --- CAGRs HISTÓRICOS CON RESPALDO PARA INGRESOS, EPS Y FCF ---
+        # --- CAGRs HISTÓRICOS CON RESPALDO ANUAL Y SEC EDGAR ---
         rev_y = _obtener_serie_ingresos(df_y)
+        if rev_y is None and sec_data:
+            rev_y = sec_data.get("rev_s")
+
         eps_y = _buscar_fila(df_y, ["Diluted EPS", "Basic EPS", "BasicEps"])
+        if eps_y is None and sec_data:
+            eps_y = sec_data.get("eps_s")
         if eps_y is None:
             ni_y = _buscar_fila(df_y, ["Net Income", "Net Income Common Stockholders"])
+            if ni_y is None and sec_data:
+                ni_y = sec_data.get("ni_s")
             if ni_y is not None:
                 if shares_y is not None and not shares_y.empty:
                     fechas_eps = [c for c in ni_y.index if c in shares_y.index and shares_y[c] > 0]
@@ -336,11 +520,13 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
                 elif shares and shares > 0:
                     eps_y = ni_y / shares
 
+        fcf_cagr_serie = fcf_y_s if (fcf_y_s is not None and not fcf_y_s.empty) else (sec_data.get("fcf_s") if sec_data else None)
+
         rev_cagr = _calcular_cagr(rev_y)
         eps_cagr = _calcular_cagr(eps_y)
-        fcf_cagr = _calcular_cagr(fcf_y_s)
+        fcf_cagr = _calcular_cagr(fcf_cagr_serie)
 
-        # --- MÉTRICAS DE MERCADO (CONVERSIÓN DE DIVISA APLICADA) ---
+        # --- MÉTRICAS DE MERCADO ---
         v_justo = info.get('targetMeanPrice')
         upside = ((v_justo / p_actual) - 1) if p_actual and v_justo else None
 
@@ -358,7 +544,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
                     var_m = np.var(df_align.iloc[:, 1])
                     if var_m > 0:
                         beta_val = round(float(cov / var_m), 2)
-            except:
+            except Exception:
                 pass
 
         mcap = info.get('marketCap') or (shares * p_actual if shares and p_actual else None)
@@ -395,7 +581,6 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         if roa_val is None and ni_ttm is not None and assets and assets > 0:
             roa_val = ni_ttm / assets
 
-        # FCF Yield alineado a moneda de Market Cap
         fcf_info = info.get('freeCashflow')
         if fcf_info is not None and not pd.isna(fcf_info):
             fcf_trade = float(fcf_info) * fx_fin_to_trade
@@ -420,6 +605,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
 
         div_yield_fiel = _calcular_div_yield_fiel(accion, info, p_actual)
 
+        nombre_empresa = info.get('longName') or (sec_data.get("empresa") if sec_data else ticker)
         website = info.get('website')
         domain = None
         if website and isinstance(website, str):
@@ -427,7 +613,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
         logo_url = f"https://www.google.com/s2/favicons?domain={domain}&sz=128" if domain else "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
 
         datos_fundamentales.append({
-            "Ticker": ticker, "Empresa": info.get('longName', ticker),
+            "Ticker": ticker, "Empresa": nombre_empresa,
             "Precio": p_actual, "Fair Value (Target)": v_justo, "Upside (%)": upside,
             "Beta": beta_val, "Volumen Promedio": vol_prom,
             "PER": per_val, "Forward P/E": fwd_pe,
@@ -463,7 +649,7 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
                 
                 if rsi_val < 30: estado_rsi = "Oportunidad (Sobreventa)"
                 elif rsi_val > 70: estado_rsi = "Eufórico (Sobrecompra)"
-        except:
+        except Exception:
             pass
         
         datos_tecnicos.append({"Ticker": ticker, "Dist. Máx Histórico": dist_ath, "RSI (14d)": rsi_val, "Estado RSI": estado_rsi, "Dist. Media 200d": dist_sma})
@@ -502,14 +688,23 @@ def descargar_datos_mercado(lista_tickers, _schema_version="v9_cobertura_total_o
                         icon_e = '<span style="color:#2ecca6;">▲</span>' if e_growth > 0.05 else '<span style="color:#ff6b6b;">▼</span>' if e_growth < -0.05 else '<span style="color:#ffd54f;">●</span>'
                     fila_e["Tendencia"] = icon_e
                     datos_eps.append(fila_e)
-        except:
+        except Exception:
             pass
 
         analisis_completo[ticker] = {
-            "nombre": info.get('longName', ticker), "rev_t": icon_r, "eps_t": icon_e,
+            "nombre": nombre_empresa, "rev_t": icon_r, "eps_t": icon_e,
             "net_margin": margen_neto if margen_neto is not None else -1, "upside_val": upside,
             "beta_val": beta_val if beta_val is not None else 99, "rsi_val": rsi_val, "dist_sma": dist_sma,
             "logo_url": logo_url
         }
 
+    return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, info_validos
+
+def descargar_datos_mercado(lista_tickers):
+    """Wrapper inteligente: evita envenenar el caché si Yahoo Finance tuvo un bloqueo 401/429."""
+    res = _descargar_datos_cached(lista_tickers)
+    datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, info_validos = res
+    if len(lista_tickers) > 0 and info_validos == 0:
+        # Limpiar caché envenenado para permitir recuperación inmediata
+        _descargar_datos_cached.clear()
     return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo
