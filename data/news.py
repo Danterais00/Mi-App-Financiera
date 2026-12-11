@@ -8,12 +8,28 @@ import urllib3
 import xml.etree.ElementTree as ET
 from datetime import datetime
 
+try:
+    import google.generativeai as genai
+    HAS_GENAI = True
+except ImportError:
+    HAS_GENAI = False
+
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logging.basicConfig(level=logging.WARNING, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 HEADERS = {
-    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     'Accept': 'application/json, text/plain, */*'
+}
+
+# Vencimientos conocidos de instrumentos líderes de Renta Fija Argentina para cálculo de TEM/TNA
+VENCIMIENTOS_RF = {
+    # Lecaps / Boncaps
+    "S16E7": "2027-01-16", "S29E7": "2027-01-29", "S15F7": "2027-02-15", "S26F7": "2027-02-26",
+    "S16M7": "2027-03-16", "S31M7": "2027-03-31", "S16A7": "2027-04-16", "S30A7": "2027-04-30",
+    "S18Y7": "2027-05-18", "S31Y7": "2027-05-31", "S18J7": "2027-06-18", "S30J7": "2027-06-30",
+    "T15E7": "2027-01-15", "T30J7": "2027-06-30", "T15D7": "2027-12-15", "T30J8": "2028-06-30",
+    "S18D6": "2026-12-18", "S30D6": "2026-12-30", "T15D6": "2026-12-15",
 }
 
 @st.cache_data(ttl=300)
@@ -52,6 +68,130 @@ def _obtener_tna_pf_live():
                         return round(float(fila[1]), 2)
         except: pass
     return None
+
+@st.cache_data(ttl=900)
+def obtener_renta_fija_argentina():
+    """
+    Extrae en vivo instrumentos reales de Renta Fija Argentina (Pesos y Dólares)
+    desde data912.com sin API key ni datos inventados.
+    """
+    resultado = {
+        "pesos": [],
+        "dolares": [],
+        "fuente": "data912.com (Mercado BYMA en vivo)"
+    }
+    hoy = datetime.now()
+
+    # 1. Notas y Letras en Pesos (Lecaps / Boncaps)
+    try:
+        rn = requests.get("https://data912.com/live/arg_notes", headers=HEADERS, timeout=7)
+        if rn.status_code == 200:
+            notas = rn.json()
+            notas_validas = [
+                n for n in notas
+                if isinstance(n, dict) and n.get("symbol") and n.get("c") and float(n["c"]) > 0
+                and (str(n["symbol"]).startswith("S") or str(n["symbol"]).startswith("T"))
+            ]
+            # Ordenar por volumen operado para tomar las más líquidas del mercado
+            notas_validas.sort(key=lambda x: float(x.get("v") or 0), reverse=True)
+            for n in notas_validas[:4]:
+                sym = str(n["symbol"]).upper()
+                precio = float(n["c"])
+                var_d = float(n.get("pct_change") or 0)
+                tipo = "Boncap (Tasa Fija Larga)" if sym.startswith("T") else "Lecap (Tasa Fija Corta)"
+                vto_str = VENCIMIENTOS_RF.get(sym)
+                dias_rest = None
+                if vto_str:
+                    try:
+                        dias_rest = (datetime.strptime(vto_str, "%Y-%m-%d") - hoy).days
+                    except: pass
+                resultado["pesos"].append({
+                    "Ticker": sym,
+                    "Segmento": tipo,
+                    "Precio ($)": round(precio, 2),
+                    "Var. Día (%)": round(var_d, 2),
+                    "Plazo / Vto": f"{dias_rest}d ({vto_str})" if (dias_rest and dias_rest > 0) else "Liquidez BYMA",
+                    "Volumen": round(float(n.get("v") or 0))
+                })
+    except Exception as e:
+        logger.warning(f"Error arg_notes: {e}")
+
+    # 2. Bonos Soberanos (CER en Pesos y Hard Dollar AL30 / GD30 / AL35 / GD35)
+    try:
+        rb = requests.get("https://data912.com/live/arg_bonds", headers=HEADERS, timeout=7)
+        if rb.status_code == 200:
+            bonos = rb.json()
+            mapa_b = {str(b.get("symbol", "")).upper(): b for b in bonos if isinstance(b, dict)}
+
+            # Bonos CER líderes en pesos
+            for sym_cer, desc_cer in [("TZX26", "Bono CER (Ajuste Inflación 2026)"), ("TX26", "Boncer (Ajuste Inflación 2026)"), ("TZX27", "Bono CER (Ajuste Inflación 2027)"), ("DICP", "Bono CER Largo")]:
+                b = mapa_b.get(sym_cer)
+                if b and b.get("c") and float(b["c"]) > 0:
+                    resultado["pesos"].append({
+                        "Ticker": sym_cer,
+                        "Segmento": desc_cer,
+                        "Precio ($)": round(float(b["c"]), 2),
+                        "Var. Día (%)": round(float(b.get("pct_change") or 0), 2),
+                        "Plazo / Vto": "Ajuste CER + Tasa Real",
+                        "Volumen": round(float(b.get("v") or 0))
+                    })
+                    if len([x for x in resultado["pesos"] if "CER" in x["Segmento"]]) >= 2:
+                        break
+
+            # Soberanos Hard Dollar (Especie D = MEP / Cable C o pesos según cotización)
+            soberanos_hd = [
+                ("AL30D", "Bonar 2030 (Ley ARG - USD)"),
+                ("GD30D", "Global 2030 (Ley NY - USD)"),
+                ("AL35D", "Bonar 2035 (Ley ARG - USD)"),
+                ("GD35D", "Global 2035 (Ley NY - USD)"),
+                ("AL30",  "Bonar 2030 (Pesos)"),
+                ("GD30",  "Global 2030 (Pesos)")
+            ]
+            agregados_hd = 0
+            for sym_hd, desc_hd in soberanos_hd:
+                b = mapa_b.get(sym_hd)
+                if b and b.get("c") and float(b["c"]) > 0:
+                    p_b = float(b["c"])
+                    mon = "USD" if sym_hd.endswith("D") else "ARS"
+                    resultado["dolares"].append({
+                        "Ticker": sym_hd,
+                        "Segmento": desc_hd,
+                        "Moneda": mon,
+                        "Precio": round(p_b, 2),
+                        "Var. Día (%)": round(float(b.get("pct_change") or 0), 2),
+                        "Volumen": round(float(b.get("v") or 0))
+                    })
+                    agregados_hd += 1
+                    if agregados_hd >= 4:
+                        break
+    except Exception as e:
+        logger.warning(f"Error arg_bonds: {e}")
+
+    # 3. Obligaciones Negociables (ONs Corporativas en Dólares - especie D o líderes)
+    try:
+        rc = requests.get("https://data912.com/live/arg_corp", headers=HEADERS, timeout=7)
+        if rc.status_code == 200:
+            ons = rc.json()
+            ons_d = [
+                o for o in ons
+                if isinstance(o, dict) and o.get("symbol") and str(o["symbol"]).endswith("D")
+                and o.get("c") and 40 <= float(o["c"]) <= 130
+            ]
+            ons_d.sort(key=lambda x: float(x.get("v") or 0), reverse=True)
+            for o in ons_d[:3]:
+                sym_o = str(o["symbol"]).upper()
+                resultado["dolares"].append({
+                    "Ticker": sym_o,
+                    "Segmento": "ON Corporativa (Crédito Privado USD)",
+                    "Moneda": "USD",
+                    "Precio": round(float(o["c"]), 2),
+                    "Var. Día (%)": round(float(o.get("pct_change") or 0), 2),
+                    "Volumen": round(float(o.get("v") or 0))
+                })
+    except Exception as e:
+        logger.warning(f"Error arg_corp: {e}")
+
+    return resultado
 
 @st.cache_data(ttl=300)
 def obtener_macro_argentina():
@@ -397,106 +537,196 @@ def obtener_noticias_acciones(tickers):
         except: n[t] = []
     return n
 
-@st.cache_data(ttl=3600)
-def generar_analisis_ia_fundamental(m_arg, m_int, gics):
+def _ejecutar_gemini_resiliente(prompt_texto):
+    """
+    Workaround de producción: prueba en cascada los modelos activos de Gemini
+    usando GEMINI_API_KEY de st.secrets. Si no hay clave o hay cuota agotada,
+    retorna None para activar el modo respaldo sin romper la pantalla.
+    """
+    if not HAS_GENAI:
+        return None, "Librería google-generativeai no disponible."
+    api_key = None
     try:
-        dp = obtener_datos_criticos_puente()
-        val = obtener_valuaciones_mercado()
-        dm = obtener_datos_merval()
-        ev = obtener_eventos_macro_eeuu()
-        
-        tna = m_arg.get('tasa_tna')
-        inf = m_arg.get('inflacion')
-        tem = tna * (30/365) if tna else None
-        rend_real = (((1 + tem/100) / (1 + inf/100)) - 1) * 100 if (tem is not None and inf is not None) else None
-        
-        mc = dp.get("macro_arg_critica", {}) if dp else {}
-        rp_act = mc.get("riesgo_pais_actual", {}).get("valor", m_arg.get('riesgo_pais', {}).get('valor', 'N/D'))
-        rp_fecha = mc.get("riesgo_pais_actual", {}).get("fecha", "N/D")
-        rp_1m = mc.get("riesgo_pais_1m", {}).get("valor", "N/D")
-        rp_var_1m_pb = mc.get("riesgo_pais_var_1m_pb", "N/D")
-        rp_var_1m_pct = mc.get("riesgo_pais_var_1m_pct", "N/D")
-        rp_6m = mc.get("riesgo_pais_6m", {}).get("valor", "N/D")
-        rp_var_6m_pb = mc.get("riesgo_pais_var_6m_pb", "N/D")
-        rp_var_6m_pct = mc.get("riesgo_pais_var_6m_pct", "N/D")
-        
-        res_fecha = mc.get("reservas_fecha", "N/D")
-        res_v30_m = mc.get("reservas_var_30d_m", "N/D")
-        res_v30_pct = mc.get("reservas_var_30d_pct", "N/D")
-        ccl_v1m = mc.get("ccl_var_1m", "N/D")
-        ccl_v3m = mc.get("ccl_var_3m", "N/D")
-        inf_fecha = mc.get("inflacion_fecha", "N/D")
-        emae_fecha = mc.get("emae_fecha", "N/D")
-        
-        al30_val = m_arg.get('bono_al30', {}).get('valor', 'N/D')
-        al30_v1m_raw = m_arg.get('bono_al30', {}).get('var_1m')
-        al30_v1m_str = f"{al30_v1m_raw:+.2f}%" if isinstance(al30_v1m_raw, (int, float)) else "N/D"
-        
-        def g(k, metric='valor'):
-            v = m_int.get(k, {}).get(metric)
-            return f"{v:.2f}" if isinstance(v, (int, float)) else "N/D"
-        
-        dols = m_arg.get("dolares", [])
-        ccl = next((float(d['venta']) for d in dols if d['nombre']=='CCL'), None)
-        ofi = next((float(d['venta']) for d in dols if d['nombre']=='Oficial'), None)
-        brecha = f"{((ccl/ofi)-1)*100:.1f}%" if ccl and ofi else "N/D"
-        
-        p = (
-            "Actúa como un Analista Fundamental Senior (Equity & Macro Research) presentando un informe objetivo y claro en español llano.\n"
-            "Redacta un Informe de Investigación Fundamental basado EXCLUSIVAMENTE en los datos provistos abajo.\n\n"
-            "REGLAS ESTRICTAS DE ALCANCE Y RIGOR:\n"
-            "1. ENFOQUE 100% FUNDAMENTAL: NO menciones perfiles de riesgo (agresivo, moderado, conservador), NO menciones carteras previas ni asignes porcentajes de capital, NO sugieras plazos de inversión, NO des órdenes de entrada escalonada y NO fijes precios de Stop-Loss ni gatillos técnicos por RSI. Evalúa únicamente la salud del negocio, la generación de caja, el endeudamiento y la valuación respecto al precio actual.\n"
-            "2. PROHIBIDO REPETIR TABLAS CRUDAS: No transcribas listas de números de entrada; explica de forma directa qué significa cada indicador y cómo impacta en el valor de las empresas.\n"
-            "3. RIGOR MACROECONÓMICO:\n"
-            "   - Aclara que el saldo del BCRA corresponde a Reservas Brutas (que incluyen encajes y swaps, no libre disponibilidad neta) y analiza su tendencia de acumulación/caída en 30 días.\n"
-            "   - Evalúa no solo la brecha cambiaria, sino la velocidad de suba del Dólar CCL (1M y 3M) frente a la inflación mensual, y menciona que más allá del Plazo Fijo tradicional existen instrumentos de corto plazo en pesos (Letras/CER/Money Market).\n"
-            "   - Explica correctamente la macro global: una tasa del Bono del Tesoro EE.UU. a 10 años arriba del 5% implica caída en el precio de los bonos y mayor exigencia de descuento sobre las ganancias futuras de las acciones.\n"
-            "4. PRECIO VS. VALOR Y CALIDAD OPERATIVA:\n"
-            "   - Separa calidad de negocio de precio de compra: compara siempre Precio Actual vs. Target Price (Upside %), PEG Ratio, EV/EBITDA, FCF Yield (flujo de caja libre sobre valor de mercado) y Deuda/Patrimonio.\n"
-            "   - En bancos (JPM, GGAL, BMA), evalúa P/BV junto con ROE y aclara que sus ganancias proyectadas dependen del ciclo de tasas, crédito y morosidad.\n"
-            "   - En empresas reguladas (TGNO4, EDN, CEPU), aclara que su flujo depende de cuadros tarifarios y capex, no solo de múltiplos contables.\n"
-            "   - Alerta explícitamente sobre trampas de valor (múltiplos contables bajos pero con deterioro en ganancias proyectadas o caja negativa) y sobre acciones del Panel General con liquidez diaria mínima (en pesos y dólares).\n\n"
-            "--- DATOS DE REFERENCIA (NO COPIAR EN BLOQUE, SOLO INTERPRETAR) ---\n"
-            "1. MACRO ARGENTINA:\n"
-            f"- Merval: USD {m_arg.get('merval_usd',{}).get('valor','N/D')} | Bono AL30: ${al30_val} (Var 1M: {al30_v1m_str})\n"
-            f"- Dólar CCL: ${ccl if ccl else 'N/D'} (Var 1M: {ccl_v1m}% | Var 3M: {ccl_v3m}%) | Brecha CCL vs Oficial: {brecha}\n"
-            f"- Reservas Brutas BCRA (al {res_fecha}): USD {m_arg.get('reservas','N/D')} M (Var 30d: {res_v30_m} M / {res_v30_pct}%)\n"
-            f"- Riesgo País (al {rp_fecha}): {rp_act} pb (Var 1M: {rp_var_1m_pb} pb / {rp_var_1m_pct}%, base {rp_1m} pb | Var 6M: {rp_var_6m_pb} pb / {rp_var_6m_pct}%, base {rp_6m} pb)\n"
-            f"- Plazo Fijo 30D: TNA {tna}% ({f'{tem:.2f}%' if tem else 'N/D'} mensual) vs Inflación Mensual (al {inf_fecha}): {inf}% -> Rendimiento Real PF: {f'{rend_real:.2f}%' if rend_real else 'N/D'}\n"
-            f"- Actividad Económica EMAE (al {emae_fecha}, rezago oficial): {m_arg.get('emae_ultimo','N/D')}\n\n"
-            "2. MACRO GLOBAL:\n"
-            f"- Bono EE.UU 10Y: {g('Bono 10Y EE.UU (%)')}% (1M: {g('Bono 10Y EE.UU (%)', 'var_1m')}% | 6M: {g('Bono 10Y EE.UU (%)', 'var_6m')}%) | DXY: {g('DXY (Índice Dólar)')} (1M: {g('DXY (Índice Dólar)', 'var_1m')}%)\n"
-            f"- Oro: USD {g('Oro (Refugio)')} (1M: {g('Oro (Refugio)', 'var_1m')}% | 6M: {g('Oro (Refugio)', 'var_6m')}%) | VIX: {g('VIX (Miedo)')}\n"
-            f"- Índices de Referencia (1M / 6M / 12M): S&P 500 ({g('S&P 500 (Global)', 'var_1m')}% / {g('S&P 500 (Global)', 'var_6m')}% / {g('S&P 500 (Global)', 'var_1y')}%) | Nasdaq ({g('Nasdaq (Tech)', 'var_1m')}% / {g('Nasdaq (Tech)', 'var_6m')}% / {g('Nasdaq (Tech)', 'var_1y')}%)\n\n"
-        )
-        if ev:
-            p += "3. AGENDA ECONÓMICA EE.UU. ESTA SEMANA:\n"
-            for e in ev[:4]: p += f"- {e['Evento']} ({e['Fecha/Hora']}): Estado {e.get('Actual_Raw','Pendiente')} vs Proy {e['Proyección']}\n"
+        api_key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
+    except Exception:
+        api_key = None
 
-        if gics:
-            p += "\n4. FORTALEZA SECTORIAL EE.UU. (GICS):\n"
-            for s in gics[:6]:
-                p += f"- {s['Sector']} ({s['ETF']}): Puntaje {s['Score']}/100 | 1M: {s['1M (%)']:+.2f}% | 6M: {s['6M (%)']:+.2f}% | 12M: {s['12M (%)']:+.2f}%\n"
+    if not api_key:
+        return None, "No se detectó GEMINI_API_KEY en st.secrets."
 
-        p += "\n5. EMPRESAS LÍDERES (Precio vs Target, PEG, Múltiplos y Generación de Caja):\n"
-        for v in val.get("USA", []):
-            p += f"- USA {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
-        for v in val.get("ARG", []):
-            p += f"- ARG {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
-            
-        p += "\n6. UNIVERSO LOCAL MERVAL (Liquidez diaria en ARS y USD + Múltiplos Contables):\n"
-        ti = [m for m in dm if (isinstance(m['RSI'], (int, float)) and m['RSI'] < 38) or (isinstance(m['P/BV'], (int, float)) and m['P/BV'] < 1)][:10]
-        for m in ti:
-            pe_str = f"{m['P/E']}" if m.get('P/E') is not None else "N/D"
-            p += f"- {m['Ticker']} ({m['Panel']}): Precio ${m.get('Precio (ARS)','N/D')} | Var 1M USD: {m.get('Var_1M_USD', 'N/D')}% | P/E {pe_str} | P/BV {m['P/BV']} | Vol. diario: ${m.get('Vol. 20d (M ARS)','N/D')} M ARS (USD {m.get('Vol. 20d (K USD)','N/D')} K) | {m['Lectura']}\n"
+    genai.configure(api_key=api_key)
+    modelos_candidatos = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.8-flash",
+        "gemini-4-hydrogen",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash"
+    ]
+    ultimo_error = ""
+    for nombre_modelo in modelos_candidatos:
+        try:
+            modelo = genai.GenerativeModel(nombre_modelo)
+            resp = modelo.generate_content(prompt_texto)
+            if resp and getattr(resp, "text", None):
+                return resp.text.strip(), nombre_modelo
+        except Exception as e:
+            ultimo_error = str(e)
+            continue
+    return None, ultimo_error
+
+@st.cache_data(ttl=1800)
+def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
+    dp = obtener_datos_criticos_puente()
+    val = obtener_valuaciones_mercado()
+    dm = obtener_datos_merval()
+    ev = obtener_eventos_macro_eeuu()
+    
+    tna = m_arg.get('tasa_tna')
+    tamar = m_arg.get('tasa_tamar')
+    badlar = m_arg.get('tasa_badlar')
+    inf = m_arg.get('inflacion')
+    tem = tna * (30/365) if tna else None
+    rend_real = (((1 + tem/100) / (1 + inf/100)) - 1) * 100 if (tem is not None and inf is not None) else None
+    
+    mc = dp.get("macro_arg_critica", {}) if dp else {}
+    rp_act = mc.get("riesgo_pais_actual", {}).get("valor", m_arg.get('riesgo_pais', {}).get('valor', 'N/D'))
+    rp_fecha = mc.get("riesgo_pais_actual", {}).get("fecha", "N/D")
+    rp_1m = mc.get("riesgo_pais_1m", {}).get("valor", "N/D")
+    rp_var_1m_pb = mc.get("riesgo_pais_var_1m_pb", "N/D")
+    rp_var_1m_pct = mc.get("riesgo_pais_var_1m_pct", "N/D")
+    rp_6m = mc.get("riesgo_pais_6m", {}).get("valor", "N/D")
+    rp_var_6m_pb = mc.get("riesgo_pais_var_6m_pb", "N/D")
+    rp_var_6m_pct = mc.get("riesgo_pais_var_6m_pct", "N/D")
+    
+    res_fecha = mc.get("reservas_fecha", "N/D")
+    res_v30_m = mc.get("reservas_var_30d_m", "N/D")
+    res_v30_pct = mc.get("reservas_var_30d_pct", "N/D")
+    ccl_v1m = mc.get("ccl_var_1m", "N/D")
+    ccl_v3m = mc.get("ccl_var_3m", "N/D")
+    inf_fecha = mc.get("inflacion_fecha", "N/D")
+    emae_fecha = mc.get("emae_fecha", "N/D")
+    
+    al30_val = m_arg.get('bono_al30', {}).get('valor', 'N/D')
+    al30_v1m_raw = m_arg.get('bono_al30', {}).get('var_1m')
+    al30_v1m_str = f"{al30_v1m_raw:+.2f}%" if isinstance(al30_v1m_raw, (int, float)) else "N/D"
+    
+    def g(k, metric='valor'):
+        v = m_int.get(k, {}).get(metric)
+        return f"{v:.2f}" if isinstance(v, (int, float)) else "N/D"
+    
+    dols = m_arg.get("dolares", [])
+    ccl = next((float(d['venta']) for d in dols if d['nombre']=='CCL'), None)
+    ofi = next((float(d['venta']) for d in dols if d['nombre']=='Oficial'), None)
+    brecha = f"{((ccl/ofi)-1)*100:.1f}%" if ccl and ofi else "N/D"
+    
+    p = (
+        "Actúa como un Director de Estrategia de Inversiones (CIO - Equity, Fixed Income & Macro Research). "
+        "Redacta un Informe Ejecutivo de Investigación Fundamental y Asignación de Activos en español claro, directo y accionable, "
+        "basado EXCLUSIVAMENTE en los datos reales provistos abajo. PROHIBIDO inventar precios, tasas, TIRs o tickers que no estén en los datos.\n\n"
+        "REGLAS ESTRICTAS DE RIGOR:\n"
+        "1. PROHIBIDO REPETIR TABLAS CRUDAS: No transcribas listas de números de entrada; interpreta qué significa cada indicador y cómo impacta en la decisión entre Renta Fija y Renta Variable.\n"
+        "2. RIGOR MACROECONÓMICO:\n"
+        "   - Aclara que el saldo del BCRA corresponde a Reservas Brutas (incluyen encajes y swaps, no libre disponibilidad neta) y analiza su variación en 30 días.\n"
+        "   - Compara velocidad del Dólar CCL (1M y 3M) vs. Inflación mensual y tasas en pesos (TAMAR, BADLAR, TNA PF) para determinar si hay atractivo en tasa fija en pesos (carry trade) o si conviene cobertura cambiaria / inflación.\n"
+        "   - Explica el impacto de la tasa del Bono del Tesoro EE.UU. a 10 años y el VIX sobre las valuaciones de renta variable global.\n"
+        "3. ASIGNACIÓN RENTA FIJA VS. RENTA VARIABLE (POR PERFIL Y POR MONEDA):\n"
+        "   - Debes recomendar explícitamente la distribución sugerida entre Renta Fija y Renta Variable, y dentro de Renta Fija especificar qué instrumentos convienen (Lecaps, Boncaps, Bonos CER, Bonares AL30/AL35, Globales GD30/GD35 u ONs Corporativas) usando únicamente los tickers reales listados en la sección 7.\n"
+        "   - Separa obligatoriamente la estrategia en 3 Perfiles (**Conservador**, **Moderado** y **Agresivo**) y dentro de cada perfil distingue entre **Cartera en Pesos (ARS)** y **Cartera en Dólares (USD)**.\n"
+        "   - Criterios técnicos para elegir el instrumento de Renta Fija:\n"
+        "     * Lecaps vs. Boncaps: Lecaps priorizan liquidez y menor duración ante volatilidad cambiaria; Boncaps fijan tasa nominal por más tiempo si se espera desinflación.\n"
+        "     * Bonos CER: protegen poder adquisitivo cuando la inflación mensual supera la tasa efectiva mensual de las Lecaps/PF.\n"
+        "     * Soberanos Hard Dollar (AL30/AL35 Ley ARG vs. GD30/GD35 Ley NY): mayor potencial de compresión de Riesgo País (convexidad), pero mayor volatilidad; analizar el spread de legislación entre GD30 y AL30.\n"
+        "     * ONs Corporativas: flujo predecible en dólares con menor volatilidad que el riesgo soberano para perfiles conservadores/moderados.\n"
+        "4. AUDITORÍA DE RENTA VARIABLE:\n"
+        "   - Separa calidad de negocio de precio de compra usando Precio vs. Target Price (Upside %), PEG, EV/EBITDA, FCF Yield, Deuda/Patrimonio y liquidez diaria (alertando sobre iliquidez en Panel General).\n\n"
+        "--- DATOS REALES DE MERCADO (SOLO INTERPRETAR, NO INVENTAR) ---\n"
+        "1. MACRO ARGENTINA:\n"
+        f"- Merval: USD {m_arg.get('merval_usd',{}).get('valor','N/D')} | Bono AL30: ${al30_val} (Var 1M: {al30_v1m_str})\n"
+        f"- Dólar CCL: ${ccl if ccl else 'N/D'} (Var 1M: {ccl_v1m}% | Var 3M: {ccl_v3m}%) | Brecha CCL vs Oficial: {brecha}\n"
+        f"- Reservas Brutas BCRA (al {res_fecha}): USD {m_arg.get('reservas','N/D')} M (Var 30d: {res_v30_m} M / {res_v30_pct}%)\n"
+        f"- Riesgo País (al {rp_fecha}): {rp_act} pb (Var 1M: {rp_var_1m_pb} pb / {rp_var_1m_pct}%, base {rp_1m} pb | Var 6M: {rp_var_6m_pb} pb / {rp_var_6m_pct}%, base {rp_6m} pb)\n"
+        f"- Tasas Pesos: TAMAR {tamar}% | BADLAR {badlar}% | Plazo Fijo 30D TNA {tna}% ({f'{tem:.2f}%' if tem else 'N/D'} mensual) vs Inflación Mensual (al {inf_fecha}): {inf}% -> Rendimiento Real PF: {f'{rend_real:.2f}%' if rend_real else 'N/D'}\n"
+        f"- Actividad Económica EMAE (al {emae_fecha}): {m_arg.get('emae_ultimo','N/D')}\n\n"
+        "2. MACRO GLOBAL:\n"
+        f"- Bono EE.UU 10Y: {g('Bono 10Y EE.UU (%)')}% (1M: {g('Bono 10Y EE.UU (%)', 'var_1m')}% | 6M: {g('Bono 10Y EE.UU (%)', 'var_6m')}%) | DXY: {g('DXY (Índice Dólar)')} (1M: {g('DXY (Índice Dólar)', 'var_1m')}%)\n"
+        f"- Oro: USD {g('Oro (Refugio)')} (1M: {g('Oro (Refugio)', 'var_1m')}% | 6M: {g('Oro (Refugio)', 'var_6m')}%) | VIX: {g('VIX (Miedo)')}\n"
+        f"- Índices (1M / 6M / 12M): S&P 500 ({g('S&P 500 (Global)', 'var_1m')}% / {g('S&P 500 (Global)', 'var_6m')}% / {g('S&P 500 (Global)', 'var_1y')}%) | Nasdaq ({g('Nasdaq (Tech)', 'var_1m')}% / {g('Nasdaq (Tech)', 'var_6m')}% / {g('Nasdaq (Tech)', 'var_1y')}%)\n\n"
+    )
+    if ev:
+        p += "3. AGENDA ECONÓMICA EE.UU. ESTA SEMANA:\n"
+        for e in ev[:4]: p += f"- {e['Evento']} ({e['Fecha/Hora']}): Estado {e.get('Actual_Raw','Pendiente')} vs Proy {e['Proyección']}\n"
+
+    if gics:
+        p += "\n4. FORTALEZA SECTORIAL EE.UU. (GICS):\n"
+        for s in gics[:6]:
+            p += f"- {s['Sector']} ({s['ETF']}): Puntaje {s['Score']}/100 | 1M: {s['1M (%)']:+.2f}% | 6M: {s['6M (%)']:+.2f}% | 12M: {s['12M (%)']:+.2f}%\n"
+
+    p += "\n5. EMPRESAS LÍDERES (Precio vs Target, PEG, Múltiplos y Generación de Caja):\n"
+    for v in val.get("USA", []):
+        p += f"- USA {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
+    for v in val.get("ARG", []):
+        p += f"- ARG {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
         
-        p += (
-            "\n--- ESTRUCTURA EXACTA DE TU INFORME FUNDAMENTAL ---\n"
-            "1. Diagnóstico Macroeconómico y Cambiario (Riesgo País y trayectoria 1M/6M, Reservas Brutas vs Netas y tendencia 30d, velocidad del CCL vs Inflación, alternativas de corto plazo en pesos y Tasas de EE.UU. 10Y).\n"
-            "2. Dinámica Sectorial (Qué sectores muestran fundamentos y tracción relativa a 1M/6M/12M y cuáles sufren por el costo del dinero).\n"
-            "3. Auditoría Fundamental de Compañías (Clasificación clara en tres grupos: [A] Fundamentos sólidos con margen de seguridad atractivo según Precio vs Target, FCF Yield y Deuda; [B] Buenas compañías pero con valuación exigente o bajo Upside; [C] Descartadas por deterioro operativo proyectado, caja negativa o iliquidez severa).\n"
-            "4. Escenarios Fundamentales y Variables a Monitorear (Escenario Optimista, Base y Pesimista según evolución de petróleo, tarifas, tasas de la Fed y reservas, sin incluir órdenes de compra, porcentajes, plazos ni stop-loss)."
-        )
-        
-        return f"<pre style='color:#e2e8f0; font-family:monospace; white-space: pre-wrap; margin:0;'>{p}</pre>"
-    except Exception as e: return f"Error generador IA: {e}"
+    p += "\n6. UNIVERSO LOCAL MERVAL (Liquidez diaria en ARS y USD + Múltiplos Contables):\n"
+    ti = [m for m in dm if (isinstance(m['RSI'], (int, float)) and m['RSI'] < 38) or (isinstance(m['P/BV'], (int, float)) and m['P/BV'] < 1)][:10]
+    for m in ti:
+        pe_str = f"{m['P/E']}" if m.get('P/E') is not None else "N/D"
+        p += f"- {m['Ticker']} ({m['Panel']}): Precio ${m.get('Precio (ARS)','N/D')} | Var 1M USD: {m.get('Var_1M_USD', 'N/D')}% | P/E {pe_str} | P/BV {m['P/BV']} | Vol. diario: ${m.get('Vol. 20d (M ARS)','N/D')} M ARS (USD {m.get('Vol. 20d (K USD)','N/D')} K) | {m['Lectura']}\n"
+
+    p += "\n7. CURVA DE RENTA FIJA ARGENTINA EN VIVO (PESOS Y DÓLARES):\n"
+    if rf_arg and rf_arg.get("pesos"):
+        p += "  * Instrumentos en Pesos (Lecaps, Boncaps, CER):\n"
+        for item in rf_arg["pesos"]:
+            p += f"    - {item['Ticker']} ({item['Segmento']}): Precio ${item['Precio ($)']} | Var Día: {item['Var. Día (%)']:+.2f}% | {item['Plazo / Vto']}\n"
+    else:
+        p += "  * Instrumentos en Pesos: Sin cotización en vivo disponible fuera de rueda (evaluar contra TNA PF y TAMAR).\n"
+
+    if rf_arg and rf_arg.get("dolares"):
+        p += "  * Instrumentos en Dólares (Soberanos Bonares/Globales y ONs Corporativas):\n"
+        for item in rf_arg["dolares"]:
+            p += f"    - {item['Ticker']} ({item['Segmento']}): Cotización {item['Moneda']} {item['Precio']} | Var Día: {item['Var. Día (%)']:+.2f}%\n"
+    else:
+        p += "  * Instrumentos en Dólares: Referencia AL30 ${al30_val} y Riesgo País {rp_act} pb.\n"
+
+    p += (
+        "\n--- ESTRUCTURA OBLIGATORIA DE TU INFORME ---\n"
+        "### 1. Diagnóstico Macroeconómico y de Tasas (Argentina y Global)\n"
+        "### 2. Veredicto Central: Renta Fija vs. Renta Variable\n"
+        "### 3. Estrategia Detallada por Perfil y Moneda (Pesos y Dólares)\n"
+        "Presenta una tabla o bloque claro para cada uno de los 3 perfiles (**Conservador**, **Moderado** y **Agresivo**), "
+        "separando explícitamente **Cartera en Pesos (ARS)** y **Cartera en Dólares (USD)**, indicando proporciones orientativas entre Renta Fija y Renta Variable y los instrumentos concretos recomendados (Lecaps, Boncaps, CER, Bonares AL30/AL35, Globales GD30/GD35, ONs o Acciones/CEDEARs) con su justificación fundamental.\n"
+        "### 4. Auditoría Fundamental de Renta Variable (Sectores y Acciones)\n"
+        "### 5. Variables Críticas a Monitorear"
+    )
+
+    texto_ia, info_modelo = _ejecutar_gemini_resiliente(p)
+    return texto_ia, info_modelo, p
+
+def generar_analisis_ia_fundamental(m_arg, m_int, gics):
+    """Ejecuta el informe automático con Gemini y ofrece fallback limpio si no hay API key."""
+    try:
+        rf_arg = obtener_renta_fija_argentina()
+        texto_ia, info_modelo, prompt_completo = _generar_informe_cached(m_arg, m_int, gics, rf_arg)
+
+        if texto_ia:
+            return {
+                "modo": "ia_auto",
+                "contenido": texto_ia,
+                "modelo": info_modelo,
+                "prompt": prompt_completo
+            }
+        else:
+            _generar_informe_cached.clear()
+            return {
+                "modo": "fallback_prompt",
+                "contenido": prompt_completo,
+                "motivo": info_modelo,
+                "prompt": prompt_completo
+            }
+    except Exception as e:
+        return {
+            "modo": "error",
+            "contenido": f"Error al compilar el informe: {e}",
+            "motivo": str(e),
+            "prompt": ""
+        }
