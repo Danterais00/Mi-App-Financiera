@@ -17,10 +17,11 @@ from data.news import (
     obtener_valuaciones_mercado, 
     obtener_datos_gics,
     obtener_datos_merval,
-    obtener_eventos_macro_eeuu
+    obtener_eventos_macro_eeuu,
+    obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v17.1 - Fundamental Funnel & SEC Fallback"
+APP_VERSION = "v18.0 - Fundamental Funnel, Fixed Income & Auto AI"
 
 inyectar_css()
 
@@ -113,10 +114,11 @@ def get_val(df, metric, ticker):
 def render_nivel1_macro():
     st.markdown("### Contexto Macroeconómico")
     brecha_calculada = None
-    with st.spinner("Sincronizando datos macroeconómicos y geopolíticos..."):
+    with st.spinner("Sincronizando datos macroeconómicos, tasas y curvas de renta fija..."):
         macro_arg_data = obtener_macro_argentina()
         macro_int_data = obtener_macro_internacional()
         eventos_eeuu = obtener_eventos_macro_eeuu()
+        rf_arg = obtener_renta_fija_argentina()
     col_arg, col_int = st.columns(2)
     
     with col_arg:
@@ -159,7 +161,7 @@ def render_nivel1_macro():
             val_oficial = next((float(d['venta']) for d in dolares if d['nombre'] == 'Oficial'), None)
             val_ccl = next((float(d['venta']) for d in dolares if d['nombre'] == 'CCL'), None)
             brecha_calculada = ((val_ccl / val_oficial) - 1) * 100 if val_oficial and val_ccl else None
-            html_arg = '<div class="table-container" style="margin-bottom: 30px;"><table class="custom-table" style="width: 100%;">'
+            html_arg = '<div class="table-container" style="margin-bottom: 20px;"><table class="custom-table" style="width: 100%;">'
             html_arg += '<tr><th style="text-align: left;">Tipo de Cambio</th><th>Venta</th><th>Compra</th></tr>'
             for d in dolares: 
                 color_row = "background-color: rgba(46, 204, 166, 0.05);" if d['nombre'] == "Mayorista" else ""
@@ -167,6 +169,22 @@ def render_nivel1_macro():
             if brecha_calculada is not None: html_arg += f"<tr style='background-color: rgba(255, 213, 79, 0.05);'><td class='col-header' style='text-align: left; color: #ffd54f;'>Brecha (CCL / Oficial)</td><td colspan='2' style='color: #ffd54f; font-weight: bold; text-align: left; padding-left: 15px;'>{brecha_calculada:.1f}%</td></tr>"
             html_arg += '</table></div>'
             st.markdown(html_arg, unsafe_allow_html=True)
+
+        # Nueva sección visual: Renta Fija Argentina en Vivo (Pesos y Dólares)
+        st.subheader("💵 Renta Fija Argentina (Curva en Vivo)")
+        tab_rf_ars, tab_rf_usd = st.tabs(["🇦🇷 Pesos (Lecaps / Boncaps / CER)", "🇺🇸 Dólares (Bonares / Globales / ONs)"])
+        with tab_rf_ars:
+            if rf_arg and rf_arg.get("pesos"):
+                df_rf_p = pd.DataFrame(rf_arg["pesos"])[["Ticker", "Segmento", "Precio ($)", "Var. Día (%)", "Plazo / Vto"]]
+                st.dataframe(df_rf_p, hide_index=True, use_container_width=True)
+            else:
+                st.info("Sin cotizaciones intradiarias de Lecaps/Boncaps disponibles en este momento.")
+        with tab_rf_usd:
+            if rf_arg and rf_arg.get("dolares"):
+                df_rf_u = pd.DataFrame(rf_arg["dolares"])[["Ticker", "Segmento", "Moneda", "Precio", "Var. Día (%)"]]
+                st.dataframe(df_rf_u, hide_index=True, use_container_width=True)
+            else:
+                st.info("Sin cotizaciones intradiarias de Soberanos/ONs disponibles en este momento.")
 
     with col_int:
         st.subheader("🌎 Mercado Internacional")
@@ -329,20 +347,38 @@ def render_nivel4_merval():
 
 @st.fragment
 def render_nivel5_ia():
-    st.markdown("### 🤖 Nivel 5: Informe de Investigación Fundamental")
-    st.write("Compila el contexto macroeconómico, sectorial y de valuación de compañías para generar un análisis 100% fundamental.")
+    st.markdown("### 🤖 Nivel 5: Informe de Investigación Fundamental y Estrategia de Cartera")
+    st.write("Compila el contexto macroeconómico, tasas, curvas de renta fija (Lecaps, Boncaps, CER, Bonares, Globales y ONs) y valuaciones de acciones para recomendar la asignación entre Renta Fija y Renta Variable por perfil y moneda.")
     
-    if st.button("Generar Informe Fundamental", type="primary"):
-        with st.spinner("Compilando datos macroeconómicos, sectoriales y fundamentales..."):
+    if st.button("Generar Informe Fundamental y Estrategia", type="primary"):
+        with st.spinner("Compilando datos macro, curvas de renta fija y redactando informe estratégico..."):
             macro_arg = obtener_macro_argentina()
             macro_int = obtener_macro_internacional()
             gics = obtener_datos_gics()
-            analisis_texto = generar_analisis_ia_fundamental(macro_arg, macro_int, gics)
-            st.markdown((
-                f"<div style='background-color: #12161f; padding: 25px 30px; border-radius: 12px; border-left: 5px solid #2ecca6; border-top: 1px solid #2a2e39; border-right: 1px solid #2a2e39; border-bottom: 1px solid #2a2e39; box-shadow: 0px 4px 15px rgba(0,0,0,0.2);'>"
-                f"<div style='font-size: 1.05rem; line-height: 1.8; color: #e2e8f0;'>{analisis_texto}</div>"
-                f"</div>"
-            ), unsafe_allow_html=True)
+            resultado_ia = generar_analisis_ia_fundamental(macro_arg, macro_int, gics)
+
+            if isinstance(resultado_ia, dict):
+                modo = resultado_ia.get("modo")
+                if modo == "ia_auto":
+                    st.success(f"Informe redactado automáticamente en vivo (Motor: `{resultado_ia.get('modelo', 'Gemini')}`)")
+                    st.markdown((
+                        f"<div style='background-color: #12161f; padding: 25px 30px; border-radius: 12px; border-left: 5px solid #2ecca6; border-top: 1px solid #2a2e39; border-right: 1px solid #2a2e39; border-bottom: 1px solid #2a2e39; box-shadow: 0px 4px 15px rgba(0,0,0,0.2);'>"
+                        f"<div style='font-size: 1.02rem; line-height: 1.75; color: #e2e8f0;'>{resultado_ia.get('contenido', '')}</div>"
+                        f"</div>"
+                    ), unsafe_allow_html=True)
+                    with st.expander("📋 Ver Prompt y Datos Crudos Auditados", expanded=False):
+                        st.code(resultado_ia.get("prompt", ""), language="markdown")
+                elif modo == "fallback_prompt":
+                    st.warning("Modo Respaldo Activo: Para redacción automática directa en pantalla, agrega `GEMINI_API_KEY = \"tu_clave\"` en Streamlit Cloud → Settings → Secrets. Mientras tanto, tienes el Prompt Maestro con todos los datos reales listo para copiar:")
+                    st.code(resultado_ia.get("contenido", ""), language="markdown")
+                else:
+                    st.error(resultado_ia.get("contenido", "Error desconocido."))
+            else:
+                st.markdown((
+                    f"<div style='background-color: #12161f; padding: 25px 30px; border-radius: 12px; border-left: 5px solid #2ecca6;'>"
+                    f"<div style='font-size: 1.05rem; line-height: 1.8; color: #e2e8f0;'>{resultado_ia}</div>"
+                    f"</div>"
+                ), unsafe_allow_html=True)
 
 @st.fragment
 def render_noticias_cartera():
