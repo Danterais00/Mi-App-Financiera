@@ -23,7 +23,6 @@ def inyectar_css():
         .highlight-green { color: #2ecca6 !important; font-weight: bold; background-color: rgba(46, 204, 166, 0.05) !important;}
         .highlight-red { color: #ff6b6b !important; font-weight: bold; background-color: rgba(255, 107, 107, 0.05) !important;}
         
-        /* --- ESTILOS DE LOGOS NUEVOS --- */
         .company-logo {
             width: 22px;
             height: 22px;
@@ -48,10 +47,16 @@ def inyectar_css():
     """, unsafe_allow_html=True)
 
 TOOLTIPS = {
+    "Precio": "Última cotización de mercado disponible.",
+    "Fair Value (Target)": "Precio objetivo promedio proyectado por analistas institucionales a 12 meses.",
+    "Upside (%)": "Potencial de suba o baja entre el Precio actual y el Fair Value (Target).",
+    "Beta": "Volatilidad relativa respecto al S&P 500 (1.0 = igual al mercado; >1.5 = alta volatilidad).",
+    "Volumen Promedio": "Cantidad promedio diaria de acciones negociadas.",
     "PER": "0-20: Rango razonable. Mide cuánto pagas por los beneficios del pasado.",
     "Forward P/E": "Mide cuánto pagas por los beneficios estimados del próximo año.",
-    "PEG Ratio": "< 1.5 indica que la empresa está barata respecto a su crecimiento explosivo.",
-    "EV/EBITDA": "Valor real de adquisición incluyendo deuda. < 12 es excelente.",
+    "PEG Ratio": "< 1.5 indica que la empresa está barata respecto a su crecimiento esperado.",
+    "EV/EBITDA": "Valor real de adquisición incluyendo deuda. < 12 es atractivo.",
+    "Div Yield (%)": "Rendimiento anual en dividendos sobre el precio actual de la acción.",
     "Payout Ratio (%)": "Porcentaje de ganancias destinado a pagar dividendos. > 70% es riesgoso.",
     "Short Interest (%)": "Porcentaje de acciones apostadas a la baja. > 10% indica pesimismo institucional.",
     "Consenso (1-5)": "1.0 = Fuerte Compra | 3.0 = Mantener | 5.0 = Fuerte Venta.",
