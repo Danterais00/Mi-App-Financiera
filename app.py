@@ -21,7 +21,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.0 - Fundamental Funnel, Fixed Income & Auto AI"
+APP_VERSION = "v18.1 - Suite Integral QA, Renta Fija & Estrategia IA"
 
 inyectar_css()
 
@@ -29,62 +29,99 @@ if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
 
 with st.sidebar:
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>PERFIL DE EMBUDOS</p>", unsafe_allow_html=True)
+    modo_estrategia = st.selectbox("Estrategia activa:", ["Crecimiento (Agresivo)", "Fortaleza (Defensivo)"], label_visibility="collapsed")
     st.write("")
-    modo_estrategia = st.selectbox("Estrategia activa:", ["Crecimiento (Agresivo)", "Fortaleza (Defensivo)"])
-    st.write("")
-    menu_seccion = option_menu(
+
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 ANÁLISIS DE CARTERA</p>", unsafe_allow_html=True)
+    menu_cartera = option_menu(
         menu_title=None,
-        options=["Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite", "Noticias de Mercado"],
-        icons=['buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy', 'newspaper'],
-        menu_icon="cast", default_index=0,
+        options=["Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"],
+        icons=['buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
+        default_index=0,
+        key="nav_cartera",
         styles={
             "container": {"padding": "0!important", "background-color": "transparent"},
-            "icon": {"color": "#a3a8b8", "font-size": "16px"},
-            "nav-link": {"font-size": "14px", "text-align": "left", "margin": "0px", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
+            "icon": {"color": "#a3a8b8", "font-size": "15px"},
+            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
             "nav-link-selected": {"background-color": "#4d8bf0", "color": "#ffffff", "font-weight": "600"},
         }
     )
 
+    st.write("")
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>🌎 MERCADO & ESTRATEGIA IA</p>", unsafe_allow_html=True)
+    menu_mercado = option_menu(
+        menu_title=None,
+        options=["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"],
+        icons=['globe-americas', 'pie-chart', 'currency-dollar', 'robot', 'newspaper'],
+        default_index=0,
+        key="nav_mercado",
+        styles={
+            "container": {"padding": "0!important", "background-color": "transparent"},
+            "icon": {"color": "#a3a8b8", "font-size": "15px"},
+            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
+            "nav-link-selected": {"background-color": "#2ecca6", "color": "#0b0e14", "font-weight": "700"},
+        }
+    )
+
+# Detectar cuál de los dos bloques de navegación cambió o está activo
+if "seccion_activa" not in st.session_state:
+    st.session_state.seccion_activa = menu_cartera
+    st.session_state.prev_cartera = menu_cartera
+    st.session_state.prev_mercado = menu_mercado
+
+if menu_cartera != st.session_state.prev_cartera:
+    st.session_state.seccion_activa = menu_cartera
+    st.session_state.prev_cartera = menu_cartera
+elif menu_mercado != st.session_state.prev_mercado:
+    st.session_state.seccion_activa = menu_mercado
+    st.session_state.prev_mercado = menu_mercado
+
+menu_seccion = st.session_state.seccion_activa
+
 st.markdown(f"""
-    <div style="margin-top: -30px; margin-bottom: 25px;">
+    <div style="margin-top: -30px; margin-bottom: 20px;">
         <h1 style="margin: 0; padding: 0; font-size: 2.2rem; font-weight: 700; color: #ffffff; letter-spacing: -0.5px;">SmartInvest</h1>
         <p style="margin: 0; padding: 0; color: #8ba1b6; font-size: 0.9rem; font-weight: 500;">{APP_VERSION}</p>
     </div>
 """, unsafe_allow_html=True)
 
-col1, col2, col3 = st.columns([3.6, 1.1, 0.9])
-with col1:
-    tickers_raw = st.text_input("Tickers (separados por coma):", "BP, CVX, ET, PBR, TEN, VIST, XOM, AAPL.BA, MSFT.BA, NVDA.BA")
-with col2:
-    st.write("")
-    st.write("")
-    btn_analizar = st.button("Sincronizar Datos 🔄", use_container_width=True, type="primary")
-with col3:
-    st.write("")
-    st.write("")
-    btn_limpiar = st.button("Limpiar Caché 🧹", use_container_width=True)
+# Mostrar barra de tickers únicamente en las vistas de Cartera o Noticias de Cartera
+vistas_cartera = {"Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite", "Noticias de Cartera"}
+if menu_seccion in vistas_cartera:
+    col1, col2, col3 = st.columns([3.6, 1.1, 0.9])
+    with col1:
+        tickers_raw = st.text_input("Tickers de cartera (separados por coma):", "BP, CVX, ET, PBR, TEN, VIST, XOM, AAPL.BA, MSFT.BA, NVDA.BA")
+    with col2:
+        st.write("")
+        st.write("")
+        btn_analizar = st.button("Sincronizar Datos 🔄", use_container_width=True, type="primary")
+    with col3:
+        st.write("")
+        st.write("")
+        btn_limpiar = st.button("Limpiar Caché 🧹", use_container_width=True)
 
-if btn_limpiar:
-    st.cache_data.clear()
-    st.session_state.datos_cargados = False
-    st.toast("Memoria caché limpiada. Presiona 'Sincronizar Datos 🔄' para descargar datos frescos.", icon="🧹")
+    if btn_limpiar:
+        st.cache_data.clear()
+        st.session_state.datos_cargados = False
+        st.toast("Memoria caché limpiada. Presiona 'Sincronizar Datos 🔄' para descargar datos frescos.", icon="🧹")
 
-def corregir_ticker(t): return "BRK-B" if t == "BRKB" else "BRK-A" if t == "BRKA" else t
+    def corregir_ticker(t): return "BRK-B" if t == "BRKB" else "BRK-A" if t == "BRKA" else t
 
-if btn_analizar and tickers_raw:
-    lista_tickers = [corregir_ticker(t.strip().upper()) for t in tickers_raw.split(",") if t.strip()][:30]
-    with st.spinner('Procesando lógica institucional, sesión Chrome y respaldo SEC EDGAR...'):
-        tupla_tickers = tuple(lista_tickers)
-        df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tupla_tickers)
-        if df_fun is not None:
-            df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_tickers, modo_estrategia)
-            st.session_state.update({
-                "datos_cargados": True, "df_total": df_total, "df_comp": df_comp,
-                "df_rev": df_rev, "df_eps": df_eps, "df_tec": df_tec,
-                "analisis": analisis, "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo, 
-                "tickers": lista_tickers, "estrategia_cargada": modo_estrategia
-            })
-            st.rerun()
+    if btn_analizar and tickers_raw:
+        lista_tickers = [corregir_ticker(t.strip().upper()) for t in tickers_raw.split(",") if t.strip()][:30]
+        with st.spinner('Procesando cascada institucional (Yahoo Chrome + Finviz + SEC EDGAR)...'):
+            tupla_tickers = tuple(lista_tickers)
+            df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tupla_tickers)
+            if df_fun is not None:
+                df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_tickers, modo_estrategia)
+                st.session_state.update({
+                    "datos_cargados": True, "df_total": df_total, "df_comp": df_comp,
+                    "df_rev": df_rev, "df_eps": df_eps, "df_tec": df_tec,
+                    "analisis": analisis, "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo, 
+                    "tickers": lista_tickers, "estrategia_cargada": modo_estrategia
+                })
+                st.rerun()
 
 if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_cargada") != modo_estrategia:
     datos_reconstruidos = []
@@ -108,11 +145,11 @@ def get_val(df, metric, ticker):
     except: return None
 
 
-# --- DEFINICIÓN DE FRAGMENTOS UX CON LAZY LOADING ---
+# --- FRAGMENTOS UX ---
 
 @st.fragment
 def render_nivel1_macro():
-    st.markdown("### Contexto Macroeconómico")
+    st.header("🌍 Nivel 1: Contexto Macroeconómico y Renta Fija")
     brecha_calculada = None
     with st.spinner("Sincronizando datos macroeconómicos, tasas y curvas de renta fija..."):
         macro_arg_data = obtener_macro_argentina()
@@ -170,12 +207,11 @@ def render_nivel1_macro():
             html_arg += '</table></div>'
             st.markdown(html_arg, unsafe_allow_html=True)
 
-        # Nueva sección visual: Renta Fija Argentina en Vivo (Pesos y Dólares)
         st.subheader("💵 Renta Fija Argentina (Curva en Vivo)")
         tab_rf_ars, tab_rf_usd = st.tabs(["🇦🇷 Pesos (Lecaps / Boncaps / CER)", "🇺🇸 Dólares (Bonares / Globales / ONs)"])
         with tab_rf_ars:
             if rf_arg and rf_arg.get("pesos"):
-                df_rf_p = pd.DataFrame(rf_arg["pesos"])[["Ticker", "Segmento", "Precio ($)", "Var. Día (%)", "Plazo / Vto"]]
+                df_rf_p = pd.DataFrame(rf_arg["pesos"])[["Ticker", "Segmento", "Precio ($)", "TEM (%)", "TNA (%)", "Var. Día (%)", "Plazo / Vto"]]
                 st.dataframe(df_rf_p, hide_index=True, use_container_width=True)
             else:
                 st.info("Sin cotizaciones intradiarias de Lecaps/Boncaps disponibles en este momento.")
@@ -219,58 +255,41 @@ def render_nivel1_macro():
             st.info("No hay eventos de alto impacto programados para los próximos días.")
 
 @st.fragment
-def render_nivel2_valuaciones():
-    st.markdown("### Mercado y Valuaciones Relativas")
-    with st.spinner("Descargando métricas de valuación institucional (Precio, Target, Upside, PEG, P/E, ROE)..."):
+def render_valuaciones_y_sectores():
+    st.header("📊 Niveles 2 y 3: Valuaciones Relativas y Sectores GICS")
+    with st.spinner("Descargando métricas de valuación institucional y fortaleza sectorial..."):
         val_data = obtener_valuaciones_mercado()
-        col_v1, col_v2 = st.columns(2)
-        with col_v1:
-            st.subheader("🇺🇸 Principales Índices y ETFs (USA)")
-            if val_data["USA"]: st.dataframe(pd.DataFrame(val_data["USA"]).set_index("Activo"), use_container_width=True)
-        with col_v2:
-            st.subheader("🇦🇷 Principales ADRs (Argentina)")
-            if val_data["ARG"]: st.dataframe(pd.DataFrame(val_data["ARG"]).set_index("Activo"), use_container_width=True)
-        st.caption("💡 *Nota: Un P/E (Price-to-Earnings) bajo frente a sus pares puede indicar subvaluación.*")
-
-@st.fragment
-def render_nivel3_gics():
-    st.markdown("### Sectores GICS (Estados Unidos)")
-    st.write("Análisis cuantitativo de los 11 sectores oficiales de la economía para identificar oportunidades de capital.")
-    with st.spinner("Calculando Momentum e Investment Score por Sector..."):
         datos_sectores = obtener_datos_gics()
-        if datos_sectores:
-            html_gics = '<div class="table-container"><table class="custom-table" style="width: 100%;">'
-            html_gics += '<tr><th style="text-align: left;">Sector (ETF)</th><th>P/E Ratio</th><th>Rend. 1 Mes</th><th>Rend. 6 Meses</th><th>Rend. 12 Meses</th><th>Investment Score</th></tr>'
-            for s in datos_sectores:
-                pe_str = f"{s['P/E']:.2f}" if s.get('P/E') is not None else "N/D"
-                v1m_c = "#2ecca6" if s['1M (%)'] > 0 else "#ff6b6b"
-                v6m_c = "#2ecca6" if s['6M (%)'] > 0 else "#ff6b6b"
-                v12m_c = "#2ecca6" if s.get('12M (%)', 0) > 0 else "#ff6b6b"
-                sc = s['Score']
-                if sc >= 75: sc_color = "#2ecca6" 
-                elif sc >= 50: sc_color = "#ffd54f" 
-                else: sc_color = "#ff6b6b"
-                html_gics += f"<tr><td class='col-header' style='text-align: left;'>{s['Sector']} ({s['ETF']})</td><td>{pe_str}</td><td style='color:{v1m_c}; font-weight:bold;'>{s['1M (%)']:+.2f}%</td><td style='color:{v6m_c}; font-weight:bold;'>{s['6M (%)']:+.2f}%</td><td style='color:{v12m_c}; font-weight:bold;'>{s.get('12M (%)', 0):+.2f}%</td><td><span style='background-color: {sc_color}20; color: {sc_color}; padding: 4px 10px; border-radius: 12px; font-weight: bold;'>{sc} / 100</span></td></tr>"
-            html_gics += '</table></div>'
-            st.markdown(html_gics, unsafe_allow_html=True)
-            st.write("")
-            st.markdown("#### 🔍 Composición Principal de Sectores")
-            col_exp1, col_exp2 = st.columns(2)
-            with col_exp1:
-                with st.expander("💻 Tecnología (XLK)"): st.write("Microsoft (MSFT), Apple (AAPL), Nvidia (NVDA)")
-                with st.expander("🏦 Financiero (XLF)"): st.write("Berkshire Hathaway (BRK.B), JPMorgan (JPM), Visa (V)")
-                with st.expander("🛢️ Energía (XLE)"): st.write("Exxon Mobil (XOM), Chevron (CVX), ConocoPhillips (COP)")
-            with col_exp2:
-                with st.expander("⚕️ Salud (XLV)"): st.write("Eli Lilly (LLY), UnitedHealth (UNH), Johnson & Johnson (JNJ)")
-                with st.expander("🛒 Consumo Básico (XLP)"): st.write("Procter & Gamble (PG), Costco (COST), Walmart (WMT)")
-                with st.expander("🏭 Industriales (XLI)"): st.write("Caterpillar (CAT), Union Pacific (UNP), Boeing (BA)")
+
+    col_v1, col_v2 = st.columns(2)
+    with col_v1:
+        st.subheader("🇺🇸 Principales Índices y Líderes (USA)")
+        if val_data["USA"]: st.dataframe(pd.DataFrame(val_data["USA"]).set_index("Activo"), use_container_width=True)
+    with col_v2:
+        st.subheader("🇦🇷 Principales ADRs (Argentina)")
+        if val_data["ARG"]: st.dataframe(pd.DataFrame(val_data["ARG"]).set_index("Activo"), use_container_width=True)
+
+    st.divider()
+    st.subheader("🏢 Fortaleza Sectorial EE.UU. (11 Sectores GICS)")
+    if datos_sectores:
+        html_gics = '<div class="table-container"><table class="custom-table" style="width: 100%;">'
+        html_gics += '<tr><th style="text-align: left;">Sector (ETF)</th><th>Rend. 1 Mes</th><th>Rend. 6 Meses</th><th>Rend. 12 Meses</th><th>Investment Score</th></tr>'
+        for s in datos_sectores:
+            v1m_c = "#2ecca6" if s['1M (%)'] > 0 else "#ff6b6b"
+            v6m_c = "#2ecca6" if s['6M (%)'] > 0 else "#ff6b6b"
+            v12m_c = "#2ecca6" if s.get('12M (%)', 0) > 0 else "#ff6b6b"
+            sc = s['Score']
+            sc_color = "#2ecca6" if sc >= 75 else "#ffd54f" if sc >= 50 else "#ff6b6b"
+            html_gics += f"<tr><td class='col-header' style='text-align: left;'>{s['Sector']} ({s['ETF']})</td><td style='color:{v1m_c}; font-weight:bold;'>{s['1M (%)']:+.2f}%</td><td style='color:{v6m_c}; font-weight:bold;'>{s['6M (%)']:+.2f}%</td><td style='color:{v12m_c}; font-weight:bold;'>{s.get('12M (%)', 0):+.2f}%</td><td><span style='background-color: {sc_color}20; color: {sc_color}; padding: 4px 10px; border-radius: 12px; font-weight: bold;'>{sc} / 100</span></td></tr>"
+        html_gics += '</table></div>'
+        st.markdown(html_gics, unsafe_allow_html=True)
 
 @st.fragment
 def render_nivel4_merval():
-    st.markdown("### 📈 Nivel 4: Screener Dinámico (Merval y Panel General)")
-    st.write("Datos extraídos en vivo. Evaluación integral de liquidez (20 ruedas en ARS y USD), valuación y momento técnico.")
+    st.header("📈 Nivel 4: Screener Dinámico (Merval y Panel General)")
+    st.write("Evaluación integral de liquidez (20 ruedas en ARS y USD), valuación contable y momento técnico.")
     
-    with st.spinner("Analizando mercado y calculando RSI en vivo..."):
+    with st.spinner("Analizando mercado local y calculando RSI..."):
         merval_data = obtener_datos_merval()
         df_completo = pd.DataFrame(merval_data)
         
@@ -329,26 +348,17 @@ def render_nivel4_merval():
                 st.dataframe(aplicar_estilos_merval(df_g), hide_index=True, use_container_width=True)
             else: st.info("Sin datos disponibles para el Panel General.")
 
-    with st.expander("💡 ¿Cómo leer esta tabla para tomar decisiones? (Manual del Asesor)", expanded=False):
+    with st.expander("💡 ¿Cómo leer esta tabla para tomar decisiones?", expanded=False):
         st.markdown("""
-        ### 1. El Riesgo Invisible: El Volumen (En Pesos y Dólares Reales)
--   **La regla:** Mira las columnas `Vol. 20d (M ARS)` y `Vol. 20d (K USD)`. Representan el monto promedio diario operado en las últimas 20 ruedas.
--   Si entras al Panel General y ves volúmenes menores a **$100M ARS** (menos de USD 60K diarios), entrar con mucho dinero es una trampa mortal. Te costará meses vender sin derrumbar el precio de tu propia acción. La aplicación colorea estos números en naranja.
-
-        ### 2. Buscar "Valor" y "Renta" (Filtro Fundamental)
--   **La regla:** Mira la columna `P/BV` y `Div Yield (%)`.
--   Los `P/BV` marcados en **verde** (< 1.0x) son gangas contables (siempre verifica que no sea un *Value Trap* por distorsión inflacionaria).
--   Un `Div Yield` mayor a 3% significa que la empresa te paga un alquiler anual muy competitivo solo por sostener la acción.
-
-        ### 3. Cuidado con el RSI Argentino (Filtro Técnico)
--   **🔴 RSI > 70:** Acción saturada de compradores. **Cuidado:** En Argentina, un salto fuerte del Dólar CCL arrastra el precio de la acción en pesos, disparando el RSI sin que la empresa mejore. Toma esto como señal para cobrar ganancias, no para comprar.
--   **🟢 RSI < 35:** Pánico de vendedores. Excelente momento para armar posición inicial si el `P/BV` también está en verde.
+        - **Volumen (Liquidez):** En Panel General, montos menores a **$100M ARS** diarios implican alto riesgo de iliquidez al salir.
+        - **P/BV < 1.0x (Verde):** Cotiza por debajo de su valor libro contable.
+        - **RSI < 35 (Verde) / > 70 (Rojo):** Sobreventa técnica vs. sobrecompra por suba del CCL o euforia.
         """)
 
 @st.fragment
 def render_nivel5_ia():
-    st.markdown("### 🤖 Nivel 5: Informe de Investigación Fundamental y Estrategia de Cartera")
-    st.write("Compila el contexto macroeconómico, tasas, curvas de renta fija (Lecaps, Boncaps, CER, Bonares, Globales y ONs) y valuaciones de acciones para recomendar la asignación entre Renta Fija y Renta Variable por perfil y moneda.")
+    st.header("🤖 Nivel 5: Informe Estratégico Fundamental (Renta Fija vs. Variable)")
+    st.write("Integra la macro local e internacional, las tasas de Lecaps/Boncaps/CER, Soberanos (AL30/GD30) y ONs con las valuaciones bursátiles para recomendar la estrategia por perfil (**Conservador**, **Moderado**, **Agresivo**) y moneda (**Pesos** y **Dólares**).")
     
     if st.button("Generar Informe Fundamental y Estrategia", type="primary"):
         with st.spinner("Compilando datos macro, curvas de renta fija y redactando informe estratégico..."):
@@ -369,20 +379,14 @@ def render_nivel5_ia():
                     with st.expander("📋 Ver Prompt y Datos Crudos Auditados", expanded=False):
                         st.code(resultado_ia.get("prompt", ""), language="markdown")
                 elif modo == "fallback_prompt":
-                    st.warning("Modo Respaldo Activo: Para redacción automática directa en pantalla, agrega `GEMINI_API_KEY = \"tu_clave\"` en Streamlit Cloud → Settings → Secrets. Mientras tanto, tienes el Prompt Maestro con todos los datos reales listo para copiar:")
+                    st.warning("Modo Respaldo Activo: Configura `GEMINI_API_KEY` en Streamlit Cloud → Settings → Secrets para redacción automática en pantalla. Aquí tienes el Prompt Maestro con todos los datos reales:")
                     st.code(resultado_ia.get("contenido", ""), language="markdown")
                 else:
                     st.error(resultado_ia.get("contenido", "Error desconocido."))
-            else:
-                st.markdown((
-                    f"<div style='background-color: #12161f; padding: 25px 30px; border-radius: 12px; border-left: 5px solid #2ecca6;'>"
-                    f"<div style='font-size: 1.05rem; line-height: 1.8; color: #e2e8f0;'>{resultado_ia}</div>"
-                    f"</div>"
-                ), unsafe_allow_html=True)
 
 @st.fragment
 def render_noticias_cartera():
-    st.subheader("📰 Titulares Recientes de tu Cartera")
+    st.header("📰 Titulares Recientes de tu Cartera")
     if st.session_state.get("datos_cargados"):
         with st.spinner("Rastreando agencias de noticias..."):
             noticias = obtener_noticias_acciones(st.session_state.tickers)
@@ -397,25 +401,21 @@ def render_noticias_cartera():
                             f"</div>"
                         ), unsafe_allow_html=True)
                     st.write("")
-    else: st.info("👈 Ingresa los tickers y presiona 'Sincronizar Datos' en la barra lateral.")
+    else:
+        st.info("👆 Presiona 'Sincronizar Datos 🔄' arriba para cargar los titulares de tu cartera.")
 
-# --- RENDERIZADO PRINCIPAL ---
-if menu_seccion == "Noticias de Mercado":
-    st.header("Terminal de Decisiones de Inversión")
-    tab_n1, tab_n2, tab_n3, tab_n4, tab_n5, tab_noticias = st.tabs([
-        "🌍 Nivel 1: Macro", 
-        "📊 Nivel 2: Valuaciones", 
-        "🏢 Nivel 3: Sectores GICS", 
-        "📈 Nivel 4: Merval",
-        "🤖 Nivel 5: IA Cuantitativa",
-        "📰 Noticias Cartera"
-    ])
-    with tab_n1: render_nivel1_macro()
-    with tab_n2: render_nivel2_valuaciones()
-    with tab_n3: render_nivel3_gics()
-    with tab_n4: render_nivel4_merval()
-    with tab_n5: render_nivel5_ia()
-    with tab_noticias: render_noticias_cartera()
+
+# --- ENRUTAMIENTO PRINCIPAL ---
+if menu_seccion == "Macro y Renta Fija":
+    render_nivel1_macro()
+elif menu_seccion == "Valuaciones y Sectores":
+    render_valuaciones_y_sectores()
+elif menu_seccion == "Screener Merval":
+    render_nivel4_merval()
+elif menu_seccion == "Informe Estratégico IA":
+    render_nivel5_ia()
+elif menu_seccion == "Noticias de Cartera":
+    render_noticias_cartera()
 else:
     if st.session_state.get("datos_cargados"):
         dft = st.session_state.df_total
@@ -663,8 +663,5 @@ else:
                 with st.expander(f"🚫 Empresas Descartadas por el Embudo ({len(descartados)})", expanded=True):
                     df_desc = pd.DataFrame(descartados)
                     st.dataframe(df_desc, hide_index=True, use_container_width=True)
-
-        elif menu_seccion == "Top 10 Elite":
-            st.info("El ranking fue actualizado al nuevo modelo **Top 5 Elite** en el menú lateral.")
     else:
-        st.info("👈 Ingresa los tickers y presiona 'Sincronizar Datos' para comenzar el análisis.")
+        st.info("👆 Presiona 'Sincronizar Datos 🔄' arriba para comenzar el análisis de tu cartera, o navega directamente a la sección **Mercado & Estrategia IA** en el menú lateral.")
