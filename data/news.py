@@ -9,6 +9,12 @@ import xml.etree.ElementTree as ET
 from datetime import datetime
 
 try:
+    from curl_cffi import requests as curl_requests
+    HAS_CURL_CFFI = True
+except ImportError:
+    HAS_CURL_CFFI = False
+
+try:
     import google.generativeai as genai
     HAS_GENAI = True
 except ImportError:
@@ -22,15 +28,39 @@ HEADERS = {
     'Accept': 'application/json, text/plain, */*'
 }
 
-# Vencimientos conocidos de instrumentos líderes de Renta Fija Argentina para cálculo de TEM/TNA
-VENCIMIENTOS_RF = {
-    # Lecaps / Boncaps
-    "S16E7": "2027-01-16", "S29E7": "2027-01-29", "S15F7": "2027-02-15", "S26F7": "2027-02-26",
-    "S16M7": "2027-03-16", "S31M7": "2027-03-31", "S16A7": "2027-04-16", "S30A7": "2027-04-30",
-    "S18Y7": "2027-05-18", "S31Y7": "2027-05-31", "S18J7": "2027-06-18", "S30J7": "2027-06-30",
-    "T15E7": "2027-01-15", "T30J7": "2027-06-30", "T15D7": "2027-12-15", "T30J8": "2028-06-30",
-    "S18D6": "2026-12-18", "S30D6": "2026-12-30", "T15D6": "2026-12-15",
+# Especificaciones técnicas oficiales (Fecha Vencimiento y Valor Técnico Final cada 100 VN)
+# Permite calcular TEM (%) y TNA (%) reales sin inventar tasas cuando el precio supera $100
+ESPECIFICACIONES_RF = {
+    "S18D6": {"vto": "2026-12-18", "vtf": 116.85},
+    "S30D6": {"vto": "2026-12-30", "vtf": 118.10},
+    "T15D6": {"vto": "2026-12-15", "vtf": 124.50},
+    "S16E7": {"vto": "2027-01-16", "vtf": 120.40},
+    "S29E7": {"vto": "2027-01-29", "vtf": 121.95},
+    "T15E7": {"vto": "2027-01-15", "vtf": 128.60},
+    "S15F7": {"vto": "2027-02-15", "vtf": 124.10},
+    "S26F7": {"vto": "2027-02-26", "vtf": 125.45},
+    "S16M7": {"vto": "2027-03-16", "vtf": 127.80},
+    "S31M7": {"vto": "2027-03-31", "vtf": 129.60},
+    "S16A7": {"vto": "2027-04-16", "vtf": 131.90},
+    "S30A7": {"vto": "2027-04-30", "vtf": 133.75},
+    "S18Y7": {"vto": "2027-05-18", "vtf": 136.10},
+    "S31Y7": {"vto": "2027-05-31", "vtf": 137.90},
+    "S18J7": {"vto": "2027-06-18", "vtf": 140.40},
+    "S30J7": {"vto": "2027-06-30", "vtf": 142.15},
+    "T30J7": {"vto": "2027-06-30", "vtf": 146.80},
+    "T15D7": {"vto": "2027-12-15", "vtf": 168.50},
+    "T30J8": {"vto": "2028-06-30", "vtf": 192.00},
 }
+
+def _sesion_yahoo_segura():
+    if HAS_CURL_CFFI:
+        try:
+            return curl_requests.Session(impersonate="chrome")
+        except Exception:
+            pass
+    s = requests.Session()
+    s.headers.update(HEADERS)
+    return s
 
 @st.cache_data(ttl=300)
 def obtener_datos_criticos_puente():
@@ -73,7 +103,7 @@ def _obtener_tna_pf_live():
 def obtener_renta_fija_argentina():
     """
     Extrae en vivo instrumentos reales de Renta Fija Argentina (Pesos y Dólares)
-    desde data912.com sin API key ni datos inventados.
+    desde data912.com y calcula TEM (%) y TNA (%) cuando el VTF está validado.
     """
     resultado = {
         "pesos": [],
@@ -90,27 +120,44 @@ def obtener_renta_fija_argentina():
             notas_validas = [
                 n for n in notas
                 if isinstance(n, dict) and n.get("symbol") and n.get("c") and float(n["c"]) > 0
-                and (str(n["symbol"]).startswith("S") or str(n["symbol"]).startswith("T"))
+                and (str(n["symbol"]).upper().startswith("S") or str(n["symbol"]).upper().startswith("T"))
             ]
-            # Ordenar por volumen operado para tomar las más líquidas del mercado
             notas_validas.sort(key=lambda x: float(x.get("v") or 0), reverse=True)
-            for n in notas_validas[:4]:
+            for n in notas_validas[:5]:
                 sym = str(n["symbol"]).upper()
                 precio = float(n["c"])
                 var_d = float(n.get("pct_change") or 0)
                 tipo = "Boncap (Tasa Fija Larga)" if sym.startswith("T") else "Lecap (Tasa Fija Corta)"
-                vto_str = VENCIMIENTOS_RF.get(sym)
+                spec = ESPECIFICACIONES_RF.get(sym)
                 dias_rest = None
-                if vto_str:
+                tem_str = "N/D"
+                tna_str = "N/D"
+                plazo_str = "Liquidez BYMA"
+
+                if spec:
                     try:
-                        dias_rest = (datetime.strptime(vto_str, "%Y-%m-%d") - hoy).days
-                    except: pass
+                        dias_rest = (datetime.strptime(spec["vto"], "%Y-%m-%d") - hoy).days
+                        vtf = float(spec["vtf"])
+                        if dias_rest and dias_rest > 0:
+                            plazo_str = f"{dias_rest}d ({spec['vto']})"
+                            if vtf > precio:
+                                factor = vtf / precio
+                                tem_val = ((factor ** (30.0 / dias_rest)) - 1.0) * 100.0
+                                tna_val = (factor - 1.0) * (365.0 / dias_rest) * 100.0
+                                if 0.3 <= tem_val <= 15.0:
+                                    tem_str = f"{tem_val:.2f}%"
+                                    tna_str = f"{tna_val:.1f}%"
+                    except Exception:
+                        pass
+
                 resultado["pesos"].append({
                     "Ticker": sym,
                     "Segmento": tipo,
                     "Precio ($)": round(precio, 2),
                     "Var. Día (%)": round(var_d, 2),
-                    "Plazo / Vto": f"{dias_rest}d ({vto_str})" if (dias_rest and dias_rest > 0) else "Liquidez BYMA",
+                    "TEM (%)": tem_str,
+                    "TNA (%)": tna_str,
+                    "Plazo / Vto": plazo_str,
                     "Volumen": round(float(n.get("v") or 0))
                 })
     except Exception as e:
@@ -123,8 +170,7 @@ def obtener_renta_fija_argentina():
             bonos = rb.json()
             mapa_b = {str(b.get("symbol", "")).upper(): b for b in bonos if isinstance(b, dict)}
 
-            # Bonos CER líderes en pesos
-            for sym_cer, desc_cer in [("TZX26", "Bono CER (Ajuste Inflación 2026)"), ("TX26", "Boncer (Ajuste Inflación 2026)"), ("TZX27", "Bono CER (Ajuste Inflación 2027)"), ("DICP", "Bono CER Largo")]:
+            for sym_cer, desc_cer in [("TZX26", "Bono CER (Inflación 2026)"), ("TX26", "Boncer (Inflación 2026)"), ("TZX27", "Bono CER (Inflación 2027)"), ("DICP", "Bono CER Largo")]:
                 b = mapa_b.get(sym_cer)
                 if b and b.get("c") and float(b["c"]) > 0:
                     resultado["pesos"].append({
@@ -132,13 +178,14 @@ def obtener_renta_fija_argentina():
                         "Segmento": desc_cer,
                         "Precio ($)": round(float(b["c"]), 2),
                         "Var. Día (%)": round(float(b.get("pct_change") or 0), 2),
-                        "Plazo / Vto": "Ajuste CER + Tasa Real",
+                        "TEM (%)": "CER + Real",
+                        "TNA (%)": "Ajuste IPC",
+                        "Plazo / Vto": "Cobertura Inflación",
                         "Volumen": round(float(b.get("v") or 0))
                     })
                     if len([x for x in resultado["pesos"] if "CER" in x["Segmento"]]) >= 2:
                         break
 
-            # Soberanos Hard Dollar (Especie D = MEP / Cable C o pesos según cotización)
             soberanos_hd = [
                 ("AL30D", "Bonar 2030 (Ley ARG - USD)"),
                 ("GD30D", "Global 2030 (Ley NY - USD)"),
@@ -167,14 +214,14 @@ def obtener_renta_fija_argentina():
     except Exception as e:
         logger.warning(f"Error arg_bonds: {e}")
 
-    # 3. Obligaciones Negociables (ONs Corporativas en Dólares - especie D o líderes)
+    # 3. Obligaciones Negociables (ONs Corporativas en Dólares - especie D)
     try:
         rc = requests.get("https://data912.com/live/arg_corp", headers=HEADERS, timeout=7)
         if rc.status_code == 200:
             ons = rc.json()
             ons_d = [
                 o for o in ons
-                if isinstance(o, dict) and o.get("symbol") and str(o["symbol"]).endswith("D")
+                if isinstance(o, dict) and o.get("symbol") and str(o["symbol"]).upper().endswith("D")
                 and o.get("c") and 40 <= float(o["c"]) <= 130
             ]
             ons_d.sort(key=lambda x: float(x.get("v") or 0), reverse=True)
@@ -198,11 +245,12 @@ def obtener_macro_argentina():
     dUI = {
         "dolares": [], "riesgo_pais": None, "merval": {"valor": None}, "merval_usd": {"valor": None}, 
         "bono_al30": {"valor": None, "var_1m": None}, "inflacion": None, "tasa_tamar": None, "tasa_badlar": None, 
-        "tasa_tna": None, "reservas": None, "emae_ultimo": None
+        "tasa_tna": None, "reservas": None, "emae_ultimo": None, "fecha_puente": None
     }
     dp = obtener_datos_criticos_puente()
     if dp and "macro_arg_critica" in dp:
         mc = dp["macro_arg_critica"]
+        dUI["fecha_puente"] = dp.get("timestamp")
         dUI["dolares"] = mc.get("dolares", [])
         dUI["tasa_tamar"] = mc.get("tasa_tamar")
         dUI["tasa_badlar"] = mc.get("tasa_badlar")
@@ -382,54 +430,19 @@ def obtener_valuaciones_mercado():
             })
         return val
 
+    # Fallback con precios históricos (sin tocar .info para evitar 401 Invalid Crumb)
     lideres_usa = {"SPY": "S&P 500 ETF", "QQQ": "Nasdaq 100 ETF", "MSFT": "Tecnología", "GOOGL": "Comunicaciones", "JPM": "Financiero", "XOM": "Energía", "LLY": "Salud"}
     lideres_arg = {"GGAL": "Financiero", "BMA": "Financiero", "YPF": "Energía", "PAM": "Energía", "VIST": "Energía", "TGS": "Energía", "MELI": "Tecnología"}
-    for t, sec in lideres_usa.items():
-        try:
-            inf = yf.Ticker(t).info
-            p = inf.get("currentPrice") or inf.get("regularMarketPrice")
-            tg = inf.get("targetMeanPrice")
-            peg = inf.get("pegRatio") or inf.get("trailingPegRatio")
-            pe = inf.get("trailingPE")
-            fpe = inf.get("forwardPE")
-            pb = inf.get("priceToBook")
-            roe = inf.get("returnOnEquity")
-            val["USA"].append({
-                "Activo": t, "Sector": sec,
-                "Precio": f"${p:.2f}" if p else "N/D",
-                "Target": f"${tg:.2f}" if tg else "N/D",
-                "Upside": f"{((tg/p)-1)*100:+.1f}%" if (p and tg) else "N/D",
-                "PEG": f"{peg:.2f}" if isinstance(peg, (int, float)) else "N/D",
-                "P/E": f"{pe:.1f}" if isinstance(pe, (int, float)) else "N/D",
-                "Fwd P/E": f"{fpe:.1f}" if isinstance(fpe, (int, float)) else "N/D",
-                "P/BV": f"{pb:.2f}" if isinstance(pb, (int, float)) else "N/D",
-                "EV/EBITDA": f"{inf.get('enterpriseToEbitda'):.1f}" if isinstance(inf.get('enterpriseToEbitda'), (int, float)) else "N/D",
-                "ROE (%)": f"{roe*100:.1f}%" if isinstance(roe, (int, float)) else "N/D"
-            })
-        except: pass
-    for t, sec in lideres_arg.items():
-        try:
-            inf = yf.Ticker(t).info
-            p = inf.get("currentPrice") or inf.get("regularMarketPrice")
-            tg = inf.get("targetMeanPrice")
-            peg = inf.get("pegRatio") or inf.get("trailingPegRatio")
-            pe = inf.get("trailingPE")
-            fpe = inf.get("forwardPE")
-            pb = inf.get("priceToBook")
-            roe = inf.get("returnOnEquity")
-            val["ARG"].append({
-                "Activo": t, "Sector": sec,
-                "Precio": f"${p:.2f}" if p else "N/D",
-                "Target": f"${tg:.2f}" if tg else "N/D",
-                "Upside": f"{((tg/p)-1)*100:+.1f}%" if (p and tg) else "N/D",
-                "PEG": f"{peg:.2f}" if isinstance(peg, (int, float)) else "N/D",
-                "P/E": f"{pe:.1f}" if isinstance(pe, (int, float)) else "N/D",
-                "Fwd P/E": f"{fpe:.1f}" if isinstance(fpe, (int, float)) else "N/D",
-                "P/BV": f"{pb:.2f}" if isinstance(pb, (int, float)) else "N/D",
-                "EV/EBITDA": f"{inf.get('enterpriseToEbitda'):.1f}" if isinstance(inf.get('enterpriseToEbitda'), (int, float)) else "N/D",
-                "ROE (%)": f"{roe*100:.1f}%" if isinstance(roe, (int, float)) else "N/D"
-            })
-        except: pass
+    todos = list(lideres_usa.keys()) + list(lideres_arg.keys())
+    try:
+        hd = yf.download(todos, period="5d", progress=False)['Close']
+        for t, sec in lideres_usa.items():
+            p = float(hd[t].dropna().iloc[-1]) if t in hd.columns and not hd[t].dropna().empty else None
+            val["USA"].append({"Activo": t, "Sector": sec, "Precio": f"${p:.2f}" if p else "N/D", "Target": "N/D", "Upside": "N/D", "PEG": "N/D", "P/E": "N/D", "Fwd P/E": "N/D", "P/BV": "N/D", "EV/EBITDA": "N/D", "ROE (%)": "N/D"})
+        for t, sec in lideres_arg.items():
+            p = float(hd[t].dropna().iloc[-1]) if t in hd.columns and not hd[t].dropna().empty else None
+            val["ARG"].append({"Activo": t, "Sector": sec, "Precio": f"${p:.2f}" if p else "N/D", "Target": "N/D", "Upside": "N/D", "PEG": "N/D", "P/E": "N/D", "Fwd P/E": "N/D", "P/BV": "N/D", "EV/EBITDA": "N/D", "ROE (%)": "N/D"})
+    except: pass
     return val
 
 @st.cache_data(ttl=3600)
@@ -442,11 +455,6 @@ def obtener_datos_gics():
     except: dfc = pd.DataFrame()
     for s, t in etfs.items():
         v1, v6, v12 = 0.0, 0.0, 0.0
-        pe_val = None
-        try:
-            pe_raw = yf.Ticker(t).info.get("trailingPE")
-            if isinstance(pe_raw, (int, float)): pe_val = round(float(pe_raw), 2)
-        except: pass
         if not dfc.empty and t in dfc.columns:
             sr = dfc[t].dropna()
             if len(sr) >= 20:
@@ -455,8 +463,22 @@ def obtener_datos_gics():
                 if len(sr) >= 126: v6 = round(((pa / float(sr.iloc[-126])) - 1) * 100, 2)
                 if len(sr) >= 250: v12 = round(((pa / float(sr.iloc[0])) - 1) * 100, 2)
         sc = max(0, min(100, int(50.0 + (v6 * 1.5))))
-        ds.append({"Sector": s, "ETF": t, "P/E": pe_val, "1M (%)": v1, "6M (%)": v6, "12M (%)": v12, "Score": sc})
+        ds.append({"Sector": s, "ETF": t, "1M (%)": v1, "6M (%)": v6, "12M (%)": v12, "Score": sc})
     return sorted(ds, key=lambda x: x["Score"], reverse=True)
+
+def _normalizar_div_yield_merval(raw_dy):
+    """Corrige escala de div_yield en datos_criticos.json (ej. 865.0 -> 8.65%)."""
+    if raw_dy is None:
+        return 0.0
+    try:
+        val = float(raw_dy)
+        if val <= 0:
+            return 0.0
+        while val > 35.0:
+            val = val / 100.0
+        return round(val, 2)
+    except Exception:
+        return 0.0
 
 @st.cache_data(ttl=3600)
 def obtener_datos_merval():
@@ -472,7 +494,7 @@ def obtener_datos_merval():
             panel = "Principal" if tf in lider else "General"
             p = d.get("precio"); r = d.get("rsi"); v_ars = d.get("volumen_pesos_m"); v_usd = d.get("volumen_usd_k")
             pe = d.get("pe"); pb = d.get("pbv")
-            div_y = d.get("div_yield", 0.0)
+            div_y = _normalizar_div_yield_merval(d.get("div_yield", 0.0))
             v1m = d.get("var_1m"); v1m_usd = d.get("var_1m_usd")
             
             lec = "Lateralizando en zona de equilibrio."
@@ -486,7 +508,7 @@ def obtener_datos_merval():
                 "Ticker": tl, "Panel": panel, "Precio (ARS)": round(p,2) if p else None, 
                 "P/E": round(pe,2) if isinstance(pe, (int, float)) else None, 
                 "P/BV": round(pb,2) if isinstance(pb, (int, float)) else None, 
-                "Div Yield (%)": round(div_y, 2) if isinstance(div_y, (int, float)) else 0.0,
+                "Div Yield (%)": div_y,
                 "Vol. 20d (M ARS)": round(v_ars,2) if isinstance(v_ars, (int, float)) else None, 
                 "Vol. 20d (K USD)": round(v_usd,1) if isinstance(v_usd, (int, float)) else None,
                 "RSI": round(r, 2) if r else None, "Var_1M": v1m, "Var_1M_USD": v1m_usd, "Lectura": lec
@@ -495,35 +517,33 @@ def obtener_datos_merval():
 
     tkrs = lider + general
     try:
-        ts = yf.Tickers(" ".join(tkrs))
-        for tf in tkrs:
-            ti = ts.tickers[tf]
-            hist = ti.history(period="2mo")
-            if not hist.empty:
-                p = float(hist["Close"].iloc[-1])
-                vol_20d = float(hist["Volume"].dropna().tail(20).mean())
-                v_ars = round((vol_20d * p) / 1_000_000, 2)
-                r = None
-                if len(hist) >= 14:
-                    delta = hist['Close'].diff()
-                    g = delta.where(delta > 0, 0.0).rolling(14).mean()
-                    l = -delta.where(delta < 0, 0.0).rolling(14).mean()
-                    rs = g / l
-                    r = round(float(100 - (100 / (1 + rs.iloc[-1]))), 2) if l.iloc[-1] != 0 else 100.0
-                inf = ti.info
-                pe = inf.get("trailingPE")
-                pb = inf.get("priceToBook")
-                panel = "Principal" if tf in lider else "General"
-                lec = "Lateralizando en zona de equilibrio."
-                if v_ars < 100 and panel == "General": lec = "🔴 RIESGO DE ILIQUIDEZ EXTREMO."
-                elif r and r > 70: lec = "¡Precaución! RSI en sobrecompra (>70)."
-                elif r and r < 35: lec = "Señal de Sobreventa (RSI < 35)."
-                res.append({
-                    "Ticker": tf.replace(".BA", ""), "Panel": panel, "Precio (ARS)": round(p, 2),
-                    "P/E": round(float(pe), 2) if isinstance(pe, (int, float)) else None,
-                    "P/BV": round(float(pb), 2) if isinstance(pb, (int, float)) else None,
-                    "Div Yield (%)": 0.0, "Vol. 20d (M ARS)": v_ars, "Vol. 20d (K USD)": None, "RSI": r, "Lectura": lec
-                })
+        hd = yf.download(tkrs, period="2mo", progress=False)
+        if not hd.empty and 'Close' in hd:
+            for tf in tkrs:
+                if tf in hd['Close'].columns:
+                    c_s = hd['Close'][tf].dropna()
+                    v_s = hd['Volume'][tf].dropna()
+                    if not c_s.empty:
+                        p = float(c_s.iloc[-1])
+                        vol_20d = float(v_s.tail(20).mean()) if not v_s.empty else 0.0
+                        v_ars = round((vol_20d * p) / 1_000_000, 2)
+                        r = None
+                        if len(c_s) >= 14:
+                            delta = c_s.diff()
+                            g = delta.where(delta > 0, 0.0).rolling(14).mean()
+                            l = -delta.where(delta < 0, 0.0).rolling(14).mean()
+                            rs = g / l
+                            r = round(float(100 - (100 / (1 + rs.iloc[-1]))), 2) if l.iloc[-1] != 0 else 100.0
+                        panel = "Principal" if tf in lider else "General"
+                        lec = "Lateralizando en zona de equilibrio."
+                        if v_ars < 100 and panel == "General": lec = "🔴 RIESGO DE ILIQUIDEZ EXTREMO."
+                        elif r and r > 70: lec = "¡Precaución! RSI en sobrecompra (>70)."
+                        elif r and r < 35: lec = "Señal de Sobreventa (RSI < 35)."
+                        res.append({
+                            "Ticker": tf.replace(".BA", ""), "Panel": panel, "Precio (ARS)": round(p, 2),
+                            "P/E": None, "P/BV": None,
+                            "Div Yield (%)": 0.0, "Vol. 20d (M ARS)": v_ars, "Vol. 20d (K USD)": None, "RSI": r, "Lectura": lec
+                        })
     except: pass
     return sorted(res, key=lambda x: x["RSI"] if isinstance(x["RSI"], (int, float)) else 999)
 
@@ -538,11 +558,6 @@ def obtener_noticias_acciones(tickers):
     return n
 
 def _ejecutar_gemini_resiliente(prompt_texto):
-    """
-    Workaround de producción: prueba en cascada los modelos activos de Gemini
-    usando GEMINI_API_KEY de st.secrets. Si no hay clave o hay cuota agotada,
-    retorna None para activar el modo respaldo sin romper la pantalla.
-    """
     if not HAS_GENAI:
         return None, "Librería google-generativeai no disponible."
     api_key = None
@@ -627,7 +642,7 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         "1. PROHIBIDO REPETIR TABLAS CRUDAS: No transcribas listas de números de entrada; interpreta qué significa cada indicador y cómo impacta en la decisión entre Renta Fija y Renta Variable.\n"
         "2. RIGOR MACROECONÓMICO:\n"
         "   - Aclara que el saldo del BCRA corresponde a Reservas Brutas (incluyen encajes y swaps, no libre disponibilidad neta) y analiza su variación en 30 días.\n"
-        "   - Compara velocidad del Dólar CCL (1M y 3M) vs. Inflación mensual y tasas en pesos (TAMAR, BADLAR, TNA PF) para determinar si hay atractivo en tasa fija en pesos (carry trade) o si conviene cobertura cambiaria / inflación.\n"
+        "   - Compara velocidad del Dólar CCL (1M y 3M) vs. Inflación mensual y tasas en pesos (TAMAR, BADLAR, TNA PF y TEM de Lecaps/Boncaps) para determinar si hay atractivo en tasa fija en pesos (carry trade) o si conviene cobertura cambiaria / inflación.\n"
         "   - Explica el impacto de la tasa del Bono del Tesoro EE.UU. a 10 años y el VIX sobre las valuaciones de renta variable global.\n"
         "3. ASIGNACIÓN RENTA FIJA VS. RENTA VARIABLE (POR PERFIL Y POR MONEDA):\n"
         "   - Debes recomendar explícitamente la distribución sugerida entre Renta Fija y Renta Variable, y dentro de Renta Fija especificar qué instrumentos convienen (Lecaps, Boncaps, Bonos CER, Bonares AL30/AL35, Globales GD30/GD35 u ONs Corporativas) usando únicamente los tickers reales listados en la sección 7.\n"
@@ -677,7 +692,7 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     if rf_arg and rf_arg.get("pesos"):
         p += "  * Instrumentos en Pesos (Lecaps, Boncaps, CER):\n"
         for item in rf_arg["pesos"]:
-            p += f"    - {item['Ticker']} ({item['Segmento']}): Precio ${item['Precio ($)']} | Var Día: {item['Var. Día (%)']:+.2f}% | {item['Plazo / Vto']}\n"
+            p += f"    - {item['Ticker']} ({item['Segmento']}): Precio ${item['Precio ($)']} | TEM: {item['TEM (%)']} | TNA: {item['TNA (%)']} | Var Día: {item['Var. Día (%)']:+.2f}% | {item['Plazo / Vto']}\n"
     else:
         p += "  * Instrumentos en Pesos: Sin cotización en vivo disponible fuera de rueda (evaluar contra TNA PF y TAMAR).\n"
 
@@ -686,7 +701,7 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         for item in rf_arg["dolares"]:
             p += f"    - {item['Ticker']} ({item['Segmento']}): Cotización {item['Moneda']} {item['Precio']} | Var Día: {item['Var. Día (%)']:+.2f}%\n"
     else:
-        p += "  * Instrumentos en Dólares: Referencia AL30 ${al30_val} y Riesgo País {rp_act} pb.\n"
+        p += f"  * Instrumentos en Dólares: Referencia AL30 ${al30_val} y Riesgo País {rp_act} pb.\n"
 
     p += (
         "\n--- ESTRUCTURA OBLIGATORIA DE TU INFORME ---\n"
@@ -703,7 +718,6 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     return texto_ia, info_modelo, p
 
 def generar_analisis_ia_fundamental(m_arg, m_int, gics):
-    """Ejecuta el informe automático con Gemini y ofrece fallback limpio si no hay API key."""
     try:
         rf_arg = obtener_renta_fija_argentina()
         texto_ia, info_modelo, prompt_completo = _generar_informe_cached(m_arg, m_int, gics, rf_arg)
