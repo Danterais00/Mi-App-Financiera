@@ -9,6 +9,12 @@ from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
 from data.extractor import descargar_datos_mercado
 from models.calculators import calcular_puntajes
 from data.moat_ia import evaluar_moat_y_riesgos_ia
+from data.universo_byma import (
+    obtener_universo_byma,
+    WATCHLISTS_TEMATICAS,
+    normalizar_ticker_byma,
+    parsear_archivo_cartera
+)
 from data.news import (
     obtener_macro_argentina, 
     obtener_macro_internacional, 
@@ -21,12 +27,26 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.1 - Suite Integral QA, Renta Fija & Estrategia IA"
+APP_VERSION = "v18.2 - Selector Híbrido BYMA (CEDEARs + Local) & Estrategia IA"
 
 inyectar_css()
 
 if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
+if 'tickers_seleccionados' not in st.session_state:
+    st.session_state.tickers_seleccionados = ["VIST", "YPF", "PBR", "AAPL", "MSFT", "NVDA", "GGAL.BA", "YPFD.BA", "PAMP.BA"]
+if 'seccion_activa' not in st.session_state:
+    st.session_state.seccion_activa = "Selección de Cartera"
+if 'prev_cartera' not in st.session_state:
+    st.session_state.prev_cartera = "Selección de Cartera"
+if 'prev_mercado' not in st.session_state:
+    st.session_state.prev_mercado = "Macro y Renta Fija"
+
+OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"]
+OPCIONES_MERCADO = ["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"]
+
+idx_cartera_actual = OPCIONES_CARTERA.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in OPCIONES_CARTERA else 0
+idx_mercado_actual = OPCIONES_MERCADO.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in OPCIONES_MERCADO else 0
 
 with st.sidebar:
     st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>PERFIL DE EMBUDOS</p>", unsafe_allow_html=True)
@@ -36,9 +56,9 @@ with st.sidebar:
     st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 ANÁLISIS DE CARTERA</p>", unsafe_allow_html=True)
     menu_cartera = option_menu(
         menu_title=None,
-        options=["Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"],
-        icons=['buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
-        default_index=0,
+        options=OPCIONES_CARTERA,
+        icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
+        default_index=idx_cartera_actual,
         key="nav_cartera",
         styles={
             "container": {"padding": "0!important", "background-color": "transparent"},
@@ -52,9 +72,9 @@ with st.sidebar:
     st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>🌎 MERCADO & ESTRATEGIA IA</p>", unsafe_allow_html=True)
     menu_mercado = option_menu(
         menu_title=None,
-        options=["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"],
+        options=OPCIONES_MERCADO,
         icons=['globe-americas', 'pie-chart', 'currency-dollar', 'robot', 'newspaper'],
-        default_index=0,
+        default_index=idx_mercado_actual,
         key="nav_mercado",
         styles={
             "container": {"padding": "0!important", "background-color": "transparent"},
@@ -64,12 +84,7 @@ with st.sidebar:
         }
     )
 
-# Detectar cuál de los dos bloques de navegación cambió o está activo
-if "seccion_activa" not in st.session_state:
-    st.session_state.seccion_activa = menu_cartera
-    st.session_state.prev_cartera = menu_cartera
-    st.session_state.prev_mercado = menu_mercado
-
+# Sincronizar navegación entre los dos bloques del menú lateral
 if menu_cartera != st.session_state.prev_cartera:
     st.session_state.seccion_activa = menu_cartera
     st.session_state.prev_cartera = menu_cartera
@@ -80,49 +95,44 @@ elif menu_mercado != st.session_state.prev_mercado:
 menu_seccion = st.session_state.seccion_activa
 
 st.markdown(f"""
-    <div style="margin-top: -30px; margin-bottom: 20px;">
+    <div style="margin-top: -30px; margin-bottom: 18px;">
         <h1 style="margin: 0; padding: 0; font-size: 2.2rem; font-weight: 700; color: #ffffff; letter-spacing: -0.5px;">SmartInvest</h1>
         <p style="margin: 0; padding: 0; color: #8ba1b6; font-size: 0.9rem; font-weight: 500;">{APP_VERSION}</p>
     </div>
 """, unsafe_allow_html=True)
 
-# Mostrar barra de tickers únicamente en las vistas de Cartera o Noticias de Cartera
-vistas_cartera = {"Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite", "Noticias de Cartera"}
-if menu_seccion in vistas_cartera:
-    col1, col2, col3 = st.columns([3.6, 1.1, 0.9])
-    with col1:
-        tickers_raw = st.text_input("Tickers de cartera (separados por coma):", "BP, CVX, ET, PBR, TEN, VIST, XOM, AAPL.BA, MSFT.BA, NVDA.BA")
-    with col2:
-        st.write("")
-        st.write("")
-        btn_analizar = st.button("Sincronizar Datos 🔄", use_container_width=True, type="primary")
-    with col3:
-        st.write("")
-        st.write("")
-        btn_limpiar = st.button("Limpiar Caché 🧹", use_container_width=True)
+def ejecutar_sincronizacion(lista_tickers):
+    lista_limpia = []
+    for t in lista_tickers:
+        if t and t not in lista_limpia:
+            lista_limpia.append(t)
+    lista_limpia = lista_limpia[:30]
+    if not lista_limpia:
+        st.warning("Selecciona al menos 1 activo antes de sincronizar.")
+        return
 
-    if btn_limpiar:
-        st.cache_data.clear()
-        st.session_state.datos_cargados = False
-        st.toast("Memoria caché limpiada. Presiona 'Sincronizar Datos 🔄' para descargar datos frescos.", icon="🧹")
+    with st.spinner(f'Sincronizando {len(lista_limpia)} activos (Yahoo Chrome + Finviz + SEC EDGAR)...'):
+        df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tuple(lista_limpia))
+        if df_fun is not None:
+            df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_limpia, modo_estrategia)
+            st.session_state.update({
+                "datos_cargados": True,
+                "df_total": df_total,
+                "df_comp": df_comp,
+                "df_rev": df_rev,
+                "df_eps": df_eps,
+                "df_tec": df_tec,
+                "analisis": analisis,
+                "top5_embudo": top5_embudo,
+                "descartados_embudo": descartados_embudo,
+                "tickers": lista_limpia,
+                "estrategia_cargada": modo_estrategia,
+                "seccion_activa": "Datos y Valuación",
+                "prev_cartera": "Datos y Valuación"
+            })
+            st.rerun()
 
-    def corregir_ticker(t): return "BRK-B" if t == "BRKB" else "BRK-A" if t == "BRKA" else t
-
-    if btn_analizar and tickers_raw:
-        lista_tickers = [corregir_ticker(t.strip().upper()) for t in tickers_raw.split(",") if t.strip()][:30]
-        with st.spinner('Procesando cascada institucional (Yahoo Chrome + Finviz + SEC EDGAR)...'):
-            tupla_tickers = tuple(lista_tickers)
-            df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tupla_tickers)
-            if df_fun is not None:
-                df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_tickers, modo_estrategia)
-                st.session_state.update({
-                    "datos_cargados": True, "df_total": df_total, "df_comp": df_comp,
-                    "df_rev": df_rev, "df_eps": df_eps, "df_tec": df_tec,
-                    "analisis": analisis, "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo, 
-                    "tickers": lista_tickers, "estrategia_cargada": modo_estrategia
-                })
-                st.rerun()
-
+# Recalcular puntajes si el usuario cambia la estrategia activa con cartera ya cargada
 if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_cargada") != modo_estrategia:
     datos_reconstruidos = []
     for t in st.session_state.tickers:
@@ -133,8 +143,10 @@ if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_c
     if datos_reconstruidos:
         df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(datos_reconstruidos, st.session_state.tickers, modo_estrategia)
         st.session_state.update({
-            "df_total": df_total, "df_comp": df_comp,
-            "top5_embudo": top5_embudo, "descartados_embudo": descartados_embudo,
+            "df_total": df_total,
+            "df_comp": df_comp,
+            "top5_embudo": top5_embudo,
+            "descartados_embudo": descartados_embudo,
             "estrategia_cargada": modo_estrategia
         })
 
@@ -144,8 +156,183 @@ def get_val(df, metric, ticker):
         return float(val) if not pd.isna(val) else None
     except: return None
 
+def render_barra_estado_cartera():
+    """Barra compacta de 1 línea en vistas de resultados (reemplaza al buscador pesado)."""
+    tks = st.session_state.get("tickers", [])
+    resumen_tks = ", ".join(tks[:10]) + (f" (+{len(tks)-10} más)" if len(tks) > 10 else "")
+    c_info, c_btn1, c_btn2 = st.columns([3.8, 1.1, 0.9])
+    with c_info:
+        st.markdown(
+            f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:10px 14px; font-size:0.86rem; color:#cbd5e1;'>"
+            f"📌 <strong>Cartera activa ({len(tks)}):</strong> <span style='color:#2ecca6;'>{resumen_tks}</span>"
+            f"</div>",
+            unsafe_allow_html=True
+        )
+    with c_btn1:
+        if st.button("✏️ Cambiar Selección", use_container_width=True):
+            st.session_state.seccion_activa = "Selección de Cartera"
+            st.session_state.prev_cartera = "Selección de Cartera"
+            st.rerun()
+    with c_btn2:
+        if st.button("Limpiar Caché 🧹", use_container_width=True):
+            st.cache_data.clear()
+            st.session_state.datos_cargados = False
+            st.toast("Caché limpiada correctamente.", icon="🧹")
+            st.rerun()
+    st.write("")
 
-# --- FRAGMENTOS UX ---
+
+# ==============================================================================
+# PANTALLA DE INICIO: SELECTOR HÍBRIDO TODO-EN-UNO (CEDEARS + ACCIONES LOCALES)
+# ==============================================================================
+def render_inicio_seleccion():
+    st.header("🏠 Selección de Cartera (CEDEARs y Acciones Locales)")
+    st.caption("Elige tus activos haciendo clic en las listas, filtrando el catálogo BYMA en vivo o importando tu archivo de broker. Los CEDEARs se analizan sobre su subyacente en USD para garantizar el 100% de métricas fundamentales.")
+
+    universo, fuente_live = obtener_universo_byma()
+    locales_set = {u["ticker"] for u in universo if u["tipo"] == "Local ARS"}
+    mapa_etiquetas = {
+        u["ticker"]: f"{u['ticker']} — {u['nombre']} [{u['tipo']}]"
+        for u in universo
+    }
+    for t_sel in st.session_state.tickers_seleccionados:
+        if t_sel not in mapa_etiquetas:
+            mapa_etiquetas[t_sel] = f"{t_sel} — Activo Personalizado"
+
+    # 1. Watchlists temáticas en 1 clic
+    st.markdown("#### ⚡ 1. Listas Rápidas en 1 Clic (Watchlists)")
+    cols_wl = st.columns(3)
+    for idx, (nombre_wl, lista_wl) in enumerate(WATCHLISTS_TEMATICAS.items()):
+        with cols_wl[idx % 3]:
+            if st.button(nombre_wl, use_container_width=True, key=f"wl_{idx}"):
+                st.session_state.tickers_seleccionados = list(lista_wl)
+                st.rerun()
+
+    st.write("")
+
+    # 2. Filtro de universo y Buscador desplegable con mouse
+    st.markdown("#### 🎯 2. Selector Visual (Haz clic para agregar o quitar activos)")
+    col_f1, col_f2 = st.columns([1.6, 2.4])
+    with col_f1:
+        filtro_tipo = st.radio(
+            "Filtrar universo:",
+            ["Todos (CEDEARs + Local)", "Solo CEDEARs (Subyacente USD)", "Solo Acciones Locales (.BA)"],
+            horizontal=False
+        )
+    with col_f2:
+        sectores_disp = ["Todos los sectores"] + sorted(list({u["sector"] for u in universo}))
+        filtro_sector = st.selectbox("Filtrar por sector:", sectores_disp)
+
+    # Construir opciones filtradas manteniendo siempre los ya seleccionados visibles
+    opciones_filtradas = []
+    for u in universo:
+        if filtro_tipo == "Solo CEDEARs (Subyacente USD)" and u["tipo"] != "CEDEAR → USD":
+            continue
+        if filtro_tipo == "Solo Acciones Locales (.BA)" and u["tipo"] != "Local ARS":
+            continue
+        if filtro_sector != "Todos los sectores" and u["sector"] != filtro_sector:
+            continue
+        opciones_filtradas.append(u["ticker"])
+
+    for t_sel in st.session_state.tickers_seleccionados:
+        if t_sel not in opciones_filtradas:
+            opciones_filtradas.insert(0, t_sel)
+
+    seleccion_actual = st.multiselect(
+        "Haz clic en la barra para desplegar y seleccionar activos con el mouse (máx. 30):",
+        options=opciones_filtradas,
+        default=st.session_state.tickers_seleccionados,
+        format_func=lambda x: mapa_etiquetas.get(x, x),
+        max_selections=30,
+        placeholder="Haz clic aquí para elegir CEDEARs o Acciones Locales..."
+    )
+    if seleccion_actual != st.session_state.tickers_seleccionados:
+        st.session_state.tickers_seleccionados = seleccion_actual
+
+    # 3. Explorador interactivo con casillas de verificación (Checkbox table)
+    with st.expander("📋 Explorador con Casillas de Verificación (Tildar con el mouse)", expanded=False):
+        df_cat = pd.DataFrame([
+            {
+                "Seleccionar": u["ticker"] in st.session_state.tickers_seleccionados,
+                "Ticker": u["ticker"],
+                "Empresa / Descripción": u["nombre"],
+                "Mercado": u["tipo"],
+                "Sector": u["sector"]
+            }
+            for u in universo
+            if (filtro_tipo == "Todos (CEDEARs + Local)" or
+                (filtro_tipo == "Solo CEDEARs (Subyacente USD)" and u["tipo"] == "CEDEAR → USD") or
+                (filtro_tipo == "Solo Acciones Locales (.BA)" and u["tipo"] == "Local ARS"))
+            and (filtro_sector == "Todos los sectores" or u["sector"] == filtro_sector)
+        ])
+        if not df_cat.empty:
+            df_editado = st.data_editor(
+                df_cat,
+                hide_index=True,
+                use_container_width=True,
+                disabled=["Ticker", "Empresa / Descripción", "Mercado", "Sector"],
+                height=260,
+                key="editor_catalogo_byma"
+            )
+            if st.button("✅ Aplicar selección marcada en la tabla", key="btn_aplicar_tabla"):
+                marcados = df_editado[df_editado["Seleccionar"]]["Ticker"].tolist()
+                no_marcados = set(df_editado[~df_editado["Seleccionar"]]["Ticker"].tolist())
+                nueva_lista = [t for t in st.session_state.tickers_seleccionados if t not in no_marcados]
+                for m in marcados:
+                    if m not in nueva_lista:
+                        nueva_lista.append(m)
+                st.session_state.tickers_seleccionados = nueva_lista[:30]
+                st.rerun()
+
+    # 4. Importador CSV/Excel de Broker o Tabla Oficial + Entrada manual auxiliar
+    with st.expander("📂 Importar archivo CSV/Excel (Broker / Comafi) o agregar ticker manual", expanded=False):
+        c_up, c_man = st.columns([1.4, 1.6])
+        with c_up:
+            archivo_subido = st.file_uploader(
+                "Sube un archivo .csv, .xlsx o .txt con tus tickers:",
+                type=["csv", "xlsx", "xls", "txt"],
+                key="uploader_cartera"
+            )
+            if archivo_subido is not None:
+                detectados = parsear_archivo_cartera(archivo_subido, locales_set)
+                if detectados:
+                    st.success(f"Se detectaron {len(detectados)} activos: {', '.join(detectados[:10])}{'...' if len(detectados)>10 else ''}")
+                    if st.button("📥 Cargar activos del archivo", key="btn_cargar_archivo"):
+                        st.session_state.tickers_seleccionados = detectados[:30]
+                        st.rerun()
+                else:
+                    st.warning("No se encontraron tickers válidos en el archivo.")
+        with c_man:
+            manual_raw = st.text_input("Agregar tickers manuales (separados por coma):", placeholder="Ej: KO, VALE, TGSU2.BA")
+            if st.button("➕ Sumar a mi lista", key="btn_sumar_manual") and manual_raw:
+                nuevos = list(st.session_state.tickers_seleccionados)
+                for raw_t in manual_raw.split(","):
+                    tn = normalizar_ticker_byma(raw_t, locales_set)
+                    if tn and tn not in nuevos:
+                        nuevos.append(tn)
+                st.session_state.tickers_seleccionados = nuevos[:30]
+                st.rerun()
+
+    st.write("---")
+
+    # 5. Botonera final de acción
+    c_act1, c_act2, c_act3 = st.columns([2.6, 1.1, 1.0])
+    with c_act1:
+        total_sel = len(st.session_state.tickers_seleccionados)
+        badge_fuente = "🟢 Catálogo BYMA sincronizado en vivo" if fuente_live else "🟡 Catálogo BYMA local cargado"
+        st.markdown(f"**Activos listos para analizar:** `{total_sel} / 30` · {badge_fuente}")
+    with c_act2:
+        if st.button("🗑️ Vaciar Lista", use_container_width=True):
+            st.session_state.tickers_seleccionados = []
+            st.rerun()
+    with c_act3:
+        if st.button("Sincronizar Datos 🔄", type="primary", use_container_width=True):
+            ejecutar_sincronizacion(st.session_state.tickers_seleccionados)
+
+
+# ==============================================================================
+# FRAGMENTOS DE MERCADO Y ESTRATEGIA IA (NIVELES 1 A 5)
+# ==============================================================================
 
 @st.fragment
 def render_nivel1_macro():
@@ -388,6 +575,7 @@ def render_nivel5_ia():
 def render_noticias_cartera():
     st.header("📰 Titulares Recientes de tu Cartera")
     if st.session_state.get("datos_cargados"):
+        render_barra_estado_cartera()
         with st.spinner("Rastreando agencias de noticias..."):
             noticias = obtener_noticias_acciones(st.session_state.tickers)
             for ticker, headlines in noticias.items():
@@ -402,11 +590,15 @@ def render_noticias_cartera():
                         ), unsafe_allow_html=True)
                     st.write("")
     else:
-        st.info("👆 Presiona 'Sincronizar Datos 🔄' arriba para cargar los titulares de tu cartera.")
+        st.info("👈 Primero selecciona tus activos en **Selección de Cartera** y presiona **Sincronizar Datos 🔄**.")
 
 
-# --- ENRUTAMIENTO PRINCIPAL ---
-if menu_seccion == "Macro y Renta Fija":
+# ==============================================================================
+# ENRUTAMIENTO PRINCIPAL
+# ==============================================================================
+if menu_seccion == "Selección de Cartera":
+    render_inicio_seleccion()
+elif menu_seccion == "Macro y Renta Fija":
     render_nivel1_macro()
 elif menu_seccion == "Valuaciones y Sectores":
     render_valuaciones_y_sectores()
@@ -418,7 +610,9 @@ elif menu_seccion == "Noticias de Cartera":
     render_noticias_cartera()
 else:
     if st.session_state.get("datos_cargados"):
+        render_barra_estado_cartera()
         dft = st.session_state.df_total
+
         if menu_seccion == "Datos y Valuación":
             st.header("Valuación Futura y Perfil de Mercado")
             filas_mostrar = ["Empresa", "Precio", "Fair Value (Target)", "Upside (%)", "Beta", "Volumen Promedio", "Forward P/E", "PEG Ratio", "EV/EBITDA", "Consenso (1-5)"]
@@ -455,6 +649,7 @@ else:
                     h1 += f'<td class="{cls}">{v_sh}</td>'
                 h1 += '</tr>'
             st.markdown(h1 + '</table></div>', unsafe_allow_html=True)
+
         elif menu_seccion == "Comparativa":
             st.header(f"Ratios Contables (Evaluados como: {modo_estrategia})")
             df_comp = st.session_state.df_comp
@@ -485,6 +680,7 @@ else:
                     h2 += f'<td class="{cls}">{v_sh}</td>'
                 h2 += '</tr>'
             st.markdown(h2 + '</table></div>', unsafe_allow_html=True)
+
         elif menu_seccion == "Evolución Financiera":
             st.header("Evolución Financiera Histórica")
             df_r, df_e = st.session_state.df_rev, st.session_state.df_eps
@@ -532,6 +728,7 @@ else:
                 st.altair_chart(alt.Chart(df_p_eps).mark_line(point=True).encode(
                     x=alt.X('Trimestre', sort=None), y=alt.Y('value', title='EPS (USD)'), color='Ticker', tooltip=['Ticker', 'Trimestre', 'value']
                 ).properties(height=250).configure_view(strokeOpacity=0), use_container_width=True)
+
         elif menu_seccion == "Análisis Técnico":
             st.header("Osciladores y Tendencias")
             df_tec = pd.DataFrame(st.session_state.df_tec).set_index("Ticker").T
@@ -558,6 +755,7 @@ else:
                         h6 += f'<td class="{cls}">{v_sh}</td>'
                     h6 += '</tr>'
                 st.markdown(h6 + '</table></div>', unsafe_allow_html=True)
+
         elif menu_seccion == "Top 5 Elite":
             es_agresivo = "Agresivo" in modo_estrategia
             st.header(f"🏆 Embudo Fundamental Top 5: {'Crecimiento (Agresivo)' if es_agresivo else 'Fortaleza (Defensivo)'}")
@@ -664,4 +862,8 @@ else:
                     df_desc = pd.DataFrame(descartados)
                     st.dataframe(df_desc, hide_index=True, use_container_width=True)
     else:
-        st.info("👆 Presiona 'Sincronizar Datos 🔄' arriba para comenzar el análisis de tu cartera, o navega directamente a la sección **Mercado & Estrategia IA** en el menú lateral.")
+        st.info("👈 Primero selecciona tus activos en **Selección de Cartera** y presiona **Sincronizar Datos 🔄**.")
+        if st.button("Ir a Selección de Cartera 🏠", type="primary"):
+            st.session_state.seccion_activa = "Selección de Cartera"
+            st.session_state.prev_cartera = "Selección de Cartera"
+            st.rerun()
