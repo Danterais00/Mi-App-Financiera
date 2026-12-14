@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.3 - Universo Completo BYMA, Selector Limpio & Estrategia IA"
+APP_VERSION = "v18.4 - Flujo Cronológico UX/UI & Selección Reactiva BYMA"
 
 inyectar_css()
 
@@ -179,11 +179,11 @@ def render_barra_estado_cartera():
 
 
 # ==============================================================================
-# PANTALLA DE INICIO: SELECTOR LIMPIO (CEDEARS + ACCIONES LOCALES)
+# PANTALLA DE INICIO: FLUJO CRONOLÓGICO UX/UI
+# 1. Filtros -> 2. Tabla Checkboxes (65%) + Importar/Manual (35%) -> 3. Carrito -> 4. Footer
 # ==============================================================================
 def render_inicio_seleccion():
     st.header("🏠 Selección de Cartera (CEDEARs y Acciones Locales)")
-    st.caption("Filtra por universo o sector y haz clic en los activos que deseas analizar (máx. 30).")
 
     universo, fuente_live = obtener_universo_byma()
     locales_set = {u["ticker"] for u in universo if u["tipo"] == "Local ARS"}
@@ -195,8 +195,10 @@ def render_inicio_seleccion():
         if t_sel not in mapa_etiquetas:
             mapa_etiquetas[t_sel] = f"{t_sel} — Activo Personalizado"
 
-    # 1. Filtros de Universo y Sector
-    col_f1, col_f2 = st.columns([1.6, 2.4])
+    # --------------------------------------------------------------------------
+    # PASO 1: FILTRAR UNIVERSO Y SECTOR
+    # --------------------------------------------------------------------------
+    col_f1, col_f2 = st.columns([1.8, 2.2])
     with col_f1:
         filtro_tipo = st.radio(
             "Filtrar universo:",
@@ -209,37 +211,18 @@ def render_inicio_seleccion():
         sectores_disp = ["Todos los sectores"] + sectores_base + extras
         filtro_sector = st.selectbox("Filtrar por sector:", sectores_disp)
 
-    opciones_filtradas = []
-    for u in universo:
-        if filtro_tipo == "Solo CEDEARs (Subyacente USD)" and u["tipo"] != "CEDEAR → USD":
-            continue
-        if filtro_tipo == "Solo Acciones Locales (.BA)" and u["tipo"] != "Local ARS":
-            continue
-        if filtro_sector != "Todos los sectores" and u["sector"] != filtro_sector:
-            continue
-        opciones_filtradas.append(u["ticker"])
+    st.write("")
 
-    for t_sel in st.session_state.tickers_seleccionados:
-        if t_sel not in opciones_filtradas:
-            opciones_filtradas.insert(0, t_sel)
+    # --------------------------------------------------------------------------
+    # PASO 2: EXPLORADOR CON CASILLAS (65%) + IMPORTAR / MANUAL (35%)
+    # --------------------------------------------------------------------------
+    col_izq, col_der = st.columns([0.65, 0.35], gap="medium")
 
-    # 2. Barra desplegable de selección (vacía por defecto)
-    seleccion_actual = st.multiselect(
-        "Haz clic en la barra para desplegar y seleccionar activos con el mouse (máx. 30):",
-        options=opciones_filtradas,
-        default=st.session_state.tickers_seleccionados,
-        format_func=lambda x: mapa_etiquetas.get(x, x),
-        max_selections=30,
-        placeholder="Haz clic aquí para elegir CEDEARs o Acciones Locales..."
-    )
-    if seleccion_actual != st.session_state.tickers_seleccionados:
-        st.session_state.tickers_seleccionados = seleccion_actual
-
-    # 3. Explorador con casillas de verificación (Checkbox table)
-    with st.expander("📋 Explorador con Casillas de Verificación (Tildar con el mouse)", expanded=False):
-        df_cat = pd.DataFrame([
+    with col_izq:
+        st.markdown("#### 📋 Explorador con Casillas de Verificación (Tildar con el mouse)")
+        filas_filtradas = [
             {
-                "Seleccionar": u["ticker"] in st.session_state.tickers_seleccionados,
+                "Sel.": u["ticker"] in st.session_state.tickers_seleccionados,
                 "Ticker": u["ticker"],
                 "Empresa / Descripción": u["nombre"],
                 "Mercado": u["tipo"],
@@ -250,63 +233,102 @@ def render_inicio_seleccion():
                 (filtro_tipo == "Solo CEDEARs (Subyacente USD)" and u["tipo"] == "CEDEAR → USD") or
                 (filtro_tipo == "Solo Acciones Locales (.BA)" and u["tipo"] == "Local ARS"))
             and (filtro_sector == "Todos los sectores" or u["sector"] == filtro_sector)
-        ])
+        ]
+        df_cat = pd.DataFrame(filas_filtradas)
+
         if not df_cat.empty:
-            st.caption(f"Mostrando {len(df_cat)} activos disponibles en este filtro.")
+            # Sincronización reactiva inmediata al tildar/destildar en el data_editor
+            editor_key = f"ed_byma_{filtro_tipo}_{filtro_sector}"
             df_editado = st.data_editor(
                 df_cat,
                 hide_index=True,
                 use_container_width=True,
                 disabled=["Ticker", "Empresa / Descripción", "Mercado", "Sector"],
-                height=300,
-                key="editor_catalogo_byma"
+                height=255,
+                key=editor_key
             )
-            if st.button("✅ Aplicar selección marcada en la tabla", key="btn_aplicar_tabla"):
-                marcados = df_editado[df_editado["Seleccionar"]]["Ticker"].tolist()
-                no_marcados = set(df_editado[~df_editado["Seleccionar"]]["Ticker"].tolist())
-                nueva_lista = [t for t in st.session_state.tickers_seleccionados if t not in no_marcados]
-                for m in marcados:
-                    if m not in nueva_lista:
-                        nueva_lista.append(m)
+            marcados_vista = set(df_editado[df_editado["Sel."]]["Ticker"].tolist())
+            no_marcados_vista = set(df_editado[~df_editado["Sel."]]["Ticker"].tolist())
+            actual_set = set(st.session_state.tickers_seleccionados)
+
+            # Detectar si el usuario tildó o destildó algo con el mouse y actualizar al instante
+            hubo_cambio = False
+            nueva_lista = list(st.session_state.tickers_seleccionados)
+            for t_add in df_editado[df_editado["Sel."]]["Ticker"].tolist():
+                if t_add not in actual_set and len(nueva_lista) < 30:
+                    nueva_lista.append(t_add)
+                    hubo_cambio = True
+            for t_rem in no_marcados_vista:
+                if t_rem in actual_set:
+                    nueva_lista.remove(t_rem)
+                    hubo_cambio = True
+
+            if hubo_cambio:
                 st.session_state.tickers_seleccionados = nueva_lista[:30]
                 st.rerun()
+        else:
+            st.info("No hay activos para esta combinación de filtros.")
 
-    # 4. Importador CSV/Excel de Broker o Tabla Oficial + Entrada manual auxiliar
-    with st.expander("📂 Importar archivo CSV/Excel (Broker / Comafi) o agregar ticker manual", expanded=False):
-        c_up, c_man = st.columns([1.4, 1.6])
-        with c_up:
-            archivo_subido = st.file_uploader(
-                "Sube un archivo .csv, .xlsx o .txt con tus tickers:",
-                type=["csv", "xlsx", "xls", "txt"],
-                key="uploader_cartera"
-            )
-            if archivo_subido is not None:
-                detectados = parsear_archivo_cartera(archivo_subido, locales_set)
-                if detectados:
-                    st.success(f"Se detectaron {len(detectados)} activos: {', '.join(detectados[:10])}{'...' if len(detectados)>10 else ''}")
-                    if st.button("📥 Cargar activos del archivo", key="btn_cargar_archivo"):
-                        st.session_state.tickers_seleccionados = detectados[:30]
-                        st.rerun()
-                else:
-                    st.warning("No se encontraron tickers válidos en el archivo.")
-        with c_man:
-            manual_raw = st.text_input("Agregar tickers manuales (separados por coma):", placeholder="Ej: ISRG, VRTX, TGSU2.BA")
-            if st.button("➕ Sumar a mi lista", key="btn_sumar_manual") and manual_raw:
-                nuevos = list(st.session_state.tickers_seleccionados)
-                for raw_t in manual_raw.split(","):
-                    tn = normalizar_ticker_byma(raw_t, locales_set)
-                    if tn and tn not in nuevos:
-                        nuevos.append(tn)
-                st.session_state.tickers_seleccionados = nuevos[:30]
-                st.rerun()
+    with col_der:
+        st.markdown("#### 📂 Importar / Agregar Manual")
+        archivo_subido = st.file_uploader(
+            "Importar CSV/Excel (Broker / Comafi):",
+            type=["csv", "xlsx", "xls", "txt"],
+            key="uploader_cartera"
+        )
+        if archivo_subido is not None:
+            detectados = parsear_archivo_cartera(archivo_subido, locales_set)
+            if detectados:
+                if st.button(f"📥 Cargar {len(detectados)} tickers del archivo", use_container_width=True, key="btn_cargar_archivo"):
+                    st.session_state.tickers_seleccionados = detectados[:30]
+                    st.rerun()
+            else:
+                st.warning("Sin tickers válidos en el archivo.")
+
+        manual_raw = st.text_input(
+            "Agregar ticker manual (separados por coma):",
+            placeholder="Ej: ISRG, VRTX, TGSU2.BA",
+            key="input_manual_ticker"
+        )
+        if st.button("➕ Sumar a la lista", use_container_width=True, key="btn_sumar_manual") and manual_raw:
+            nuevos = list(st.session_state.tickers_seleccionados)
+            for raw_t in manual_raw.split(","):
+                tn = normalizar_ticker_byma(raw_t, locales_set)
+                if tn and tn not in nuevos and len(nuevos) < 30:
+                    nuevos.append(tn)
+            st.session_state.tickers_seleccionados = nuevos
+            st.rerun()
+
+    st.write("")
+
+    # --------------------------------------------------------------------------
+    # PASO 3: BARRA CONSOLIDADORA DE TICKERS SELECCIONADOS (CARRITO VISUAL)
+    # --------------------------------------------------------------------------
+    st.markdown("#### 🧾 Cartera Seleccionada (Puedes quitar activos haciendo clic en la `×`)")
+    opciones_carrito = list(dict.fromkeys([u["ticker"] for u in universo] + st.session_state.tickers_seleccionados))
+    seleccion_carrito = st.multiselect(
+        "Tickers listos para analizar:",
+        options=opciones_carrito,
+        default=st.session_state.tickers_seleccionados,
+        format_func=lambda x: mapa_etiquetas.get(x, x),
+        max_selections=30,
+        placeholder="Aquí irán apareciendo los tickers que tildes arriba o importes desde archivo...",
+        label_visibility="collapsed",
+        key="carrito_tickers_final"
+    )
+    if seleccion_carrito != st.session_state.tickers_seleccionados:
+        st.session_state.tickers_seleccionados = seleccion_carrito
+        st.rerun()
 
     st.write("---")
 
-    # 5. Botonera final de acción
+    # --------------------------------------------------------------------------
+    # PASO 4: ESTADO FINAL Y BOTONES DE ACCIÓN
+    # --------------------------------------------------------------------------
     c_act1, c_act2, c_act3 = st.columns([2.6, 1.1, 1.0])
     with c_act1:
         total_sel = len(st.session_state.tickers_seleccionados)
-        badge_fuente = f"🟢 {len(universo)} activos disponibles (BYMA en vivo)" if fuente_live else f"🟡 {len(universo)} activos disponibles (Catálogo BYMA)"
+        badge_fuente = f"🟢 {len(universo)} activos BYMA en vivo" if fuente_live else f"🟡 {len(universo)} activos catálogo BYMA"
         st.markdown(f"**Activos seleccionados:** `{total_sel} / 30` · {badge_fuente}")
     with c_act2:
         if st.button("🗑️ Vaciar Lista", use_container_width=True):
