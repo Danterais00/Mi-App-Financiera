@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.5 - Selección Reactiva Determinista & Estrategia IA"
+APP_VERSION = "v18.6 - Scroll Fijo en Explorador & Selección Reactiva BYMA"
 
 inyectar_css()
 
@@ -38,6 +38,10 @@ if 'carrito_tickers_final' not in st.session_state:
     st.session_state.carrito_tickers_final = []
 if 'editor_version' not in st.session_state:
     st.session_state.editor_version = 0
+if 'editor_base_tickers' not in st.session_state:
+    st.session_state.editor_base_tickers = []
+if 'editor_scope_actual' not in st.session_state:
+    st.session_state.editor_scope_actual = ""
 if 'seccion_activa' not in st.session_state:
     st.session_state.seccion_activa = "Selección de Cartera"
 if 'prev_cartera' not in st.session_state:
@@ -103,8 +107,8 @@ st.markdown(f"""
     </div>
 """, unsafe_allow_html=True)
 
-def _sincronizar_estado_seleccion(nueva_lista, incrementar_editor=True):
-    """Mantiene 100% sincronizados la tabla de checkboxes, el carrito multiselect y la lista maestra."""
+def _sincronizar_estado_seleccion(nueva_lista, resetear_editor=True):
+    """Sincroniza la lista maestra y el carrito inferior; solo remonta el editor cuando se pide explícitamente."""
     limpia = []
     for t in nueva_lista:
         if t and t not in limpia:
@@ -112,8 +116,9 @@ def _sincronizar_estado_seleccion(nueva_lista, incrementar_editor=True):
     limpia = limpia[:30]
     st.session_state.tickers_seleccionados = limpia
     st.session_state.carrito_tickers_final = list(limpia)
-    if incrementar_editor:
+    if resetear_editor:
         st.session_state.editor_version += 1
+        st.session_state.editor_base_tickers = list(limpia)
 
 def ejecutar_sincronizacion(lista_tickers):
     lista_limpia = []
@@ -182,6 +187,8 @@ def render_barra_estado_cartera():
         )
     with c_btn1:
         if st.button("✏️ Cambiar Selección", use_container_width=True):
+            st.session_state.editor_version += 1
+            st.session_state.editor_base_tickers = list(st.session_state.tickers_seleccionados)
             st.session_state.seccion_activa = "Selección de Cartera"
             st.session_state.prev_cartera = "Selección de Cartera"
             st.rerun()
@@ -195,7 +202,7 @@ def render_barra_estado_cartera():
 
 
 # ==============================================================================
-# PANTALLA DE INICIO: FLUJO CRONOLÓGICO UX/UI SIN CONFLICTOS DE ESTADO
+# PANTALLA DE INICIO: FLUJO CRONOLÓGICO CON SCROLL FIJO EN EL EXPLORADOR
 # ==============================================================================
 def render_inicio_seleccion():
     st.header("🏠 Selección de Cartera (CEDEARs y Acciones Locales)")
@@ -226,6 +233,12 @@ def render_inicio_seleccion():
         sectores_disp = ["Todos los sectores"] + sectores_base + extras
         filtro_sector = st.selectbox("Filtrar por sector:", sectores_disp)
 
+    # Si cambió el filtro de universo o sector, fijar nueva base para el editor sin saltar al tildar
+    scope_actual = f"{filtro_tipo}|{filtro_sector}"
+    if st.session_state.editor_scope_actual != scope_actual:
+        st.session_state.editor_scope_actual = scope_actual
+        st.session_state.editor_base_tickers = list(st.session_state.tickers_seleccionados)
+
     st.write("")
 
     # --------------------------------------------------------------------------
@@ -235,9 +248,10 @@ def render_inicio_seleccion():
 
     with col_izq:
         st.markdown("#### 📋 Explorador con Casillas de Verificación (Tildar con el mouse)")
+        base_set = set(st.session_state.editor_base_tickers)
         filas_filtradas = [
             {
-                "Sel.": u["ticker"] in st.session_state.tickers_seleccionados,
+                "Sel.": u["ticker"] in base_set,
                 "Ticker": u["ticker"],
                 "Empresa / Descripción": u["nombre"],
                 "Mercado": u["tipo"],
@@ -252,14 +266,13 @@ def render_inicio_seleccion():
         df_cat = pd.DataFrame(filas_filtradas)
 
         if not df_cat.empty:
-            editor_key = f"ed_byma_{filtro_tipo}_{filtro_sector}_v{st.session_state.editor_version}"
+            # La clave permanece constante mientras el usuario hace scroll y tilda en este filtro
+            editor_key = f"ed_byma_{scope_actual}_v{st.session_state.editor_version}"
 
             def _on_editor_change():
                 estado_ed = st.session_state.get(editor_key, {})
                 edited_rows = estado_ed.get("edited_rows", {})
-                if not edited_rows:
-                    return
-                nueva_lista = list(st.session_state.tickers_seleccionados)
+                nueva_lista = list(st.session_state.editor_base_tickers)
                 for row_idx_str, cambios in edited_rows.items():
                     if "Sel." in cambios:
                         row_idx = int(row_idx_str)
@@ -271,7 +284,8 @@ def render_inicio_seleccion():
                             else:
                                 if t_objetivo in nueva_lista:
                                     nueva_lista.remove(t_objetivo)
-                _sincronizar_estado_seleccion(nueva_lista, incrementar_editor=True)
+                # resetear_editor=False evita remontar la tabla y conserva la posición del scroll
+                _sincronizar_estado_seleccion(nueva_lista, resetear_editor=False)
 
             st.data_editor(
                 df_cat,
@@ -296,7 +310,7 @@ def render_inicio_seleccion():
             detectados = parsear_archivo_cartera(archivo_subido, locales_set)
             if detectados:
                 if st.button(f"📥 Cargar {len(detectados)} tickers del archivo", use_container_width=True, key="btn_cargar_archivo"):
-                    _sincronizar_estado_seleccion(detectados, incrementar_editor=True)
+                    _sincronizar_estado_seleccion(detectados, resetear_editor=True)
                     st.rerun()
             else:
                 st.warning("Sin tickers válidos en el archivo.")
@@ -312,7 +326,7 @@ def render_inicio_seleccion():
                 tn = normalizar_ticker_byma(raw_t, locales_set)
                 if tn and tn not in nuevos and len(nuevos) < 30:
                     nuevos.append(tn)
-            _sincronizar_estado_seleccion(nuevos, incrementar_editor=True)
+            _sincronizar_estado_seleccion(nuevos, resetear_editor=True)
             st.rerun()
 
     st.write("")
@@ -325,7 +339,7 @@ def render_inicio_seleccion():
 
     def _on_carrito_change():
         seleccion_widget = st.session_state.get("carrito_tickers_final", [])
-        _sincronizar_estado_seleccion(seleccion_widget, incrementar_editor=True)
+        _sincronizar_estado_seleccion(seleccion_widget, resetear_editor=True)
 
     st.multiselect(
         "Tickers listos para analizar:",
@@ -350,7 +364,7 @@ def render_inicio_seleccion():
         st.markdown(f"**Activos seleccionados:** `{total_sel} / 30` · {badge_fuente}")
     with c_act2:
         if st.button("🗑️ Vaciar Lista", use_container_width=True):
-            _sincronizar_estado_seleccion([], incrementar_editor=True)
+            _sincronizar_estado_seleccion([], resetear_editor=True)
             st.rerun()
     with c_act3:
         if st.button("Sincronizar Datos 🔄", type="primary", use_container_width=True):
