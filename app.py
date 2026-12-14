@@ -11,7 +11,6 @@ from models.calculators import calcular_puntajes
 from data.moat_ia import evaluar_moat_y_riesgos_ia
 from data.universo_byma import (
     obtener_universo_byma,
-    WATCHLISTS_TEMATICAS,
     normalizar_ticker_byma,
     parsear_archivo_cartera
 )
@@ -27,14 +26,14 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.2 - Selector Híbrido BYMA (CEDEARs + Local) & Estrategia IA"
+APP_VERSION = "v18.3 - Universo Completo BYMA, Selector Limpio & Estrategia IA"
 
 inyectar_css()
 
 if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
 if 'tickers_seleccionados' not in st.session_state:
-    st.session_state.tickers_seleccionados = ["VIST", "YPF", "PBR", "AAPL", "MSFT", "NVDA", "GGAL.BA", "YPFD.BA", "PAMP.BA"]
+    st.session_state.tickers_seleccionados = []
 if 'seccion_activa' not in st.session_state:
     st.session_state.seccion_activa = "Selección de Cartera"
 if 'prev_cartera' not in st.session_state:
@@ -84,7 +83,6 @@ with st.sidebar:
         }
     )
 
-# Sincronizar navegación entre los dos bloques del menú lateral
 if menu_cartera != st.session_state.prev_cartera:
     st.session_state.seccion_activa = menu_cartera
     st.session_state.prev_cartera = menu_cartera
@@ -132,7 +130,6 @@ def ejecutar_sincronizacion(lista_tickers):
             })
             st.rerun()
 
-# Recalcular puntajes si el usuario cambia la estrategia activa con cartera ya cargada
 if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_cargada") != modo_estrategia:
     datos_reconstruidos = []
     for t in st.session_state.tickers:
@@ -157,7 +154,6 @@ def get_val(df, metric, ticker):
     except: return None
 
 def render_barra_estado_cartera():
-    """Barra compacta de 1 línea en vistas de resultados (reemplaza al buscador pesado)."""
     tks = st.session_state.get("tickers", [])
     resumen_tks = ", ".join(tks[:10]) + (f" (+{len(tks)-10} más)" if len(tks) > 10 else "")
     c_info, c_btn1, c_btn2 = st.columns([3.8, 1.1, 0.9])
@@ -183,11 +179,11 @@ def render_barra_estado_cartera():
 
 
 # ==============================================================================
-# PANTALLA DE INICIO: SELECTOR HÍBRIDO TODO-EN-UNO (CEDEARS + ACCIONES LOCALES)
+# PANTALLA DE INICIO: SELECTOR LIMPIO (CEDEARS + ACCIONES LOCALES)
 # ==============================================================================
 def render_inicio_seleccion():
     st.header("🏠 Selección de Cartera (CEDEARs y Acciones Locales)")
-    st.caption("Elige tus activos haciendo clic en las listas, filtrando el catálogo BYMA en vivo o importando tu archivo de broker. Los CEDEARs se analizan sobre su subyacente en USD para garantizar el 100% de métricas fundamentales.")
+    st.caption("Filtra por universo o sector y haz clic en los activos que deseas analizar (máx. 30).")
 
     universo, fuente_live = obtener_universo_byma()
     locales_set = {u["ticker"] for u in universo if u["tipo"] == "Local ARS"}
@@ -199,19 +195,7 @@ def render_inicio_seleccion():
         if t_sel not in mapa_etiquetas:
             mapa_etiquetas[t_sel] = f"{t_sel} — Activo Personalizado"
 
-    # 1. Watchlists temáticas en 1 clic
-    st.markdown("#### ⚡ 1. Listas Rápidas en 1 Clic (Watchlists)")
-    cols_wl = st.columns(3)
-    for idx, (nombre_wl, lista_wl) in enumerate(WATCHLISTS_TEMATICAS.items()):
-        with cols_wl[idx % 3]:
-            if st.button(nombre_wl, use_container_width=True, key=f"wl_{idx}"):
-                st.session_state.tickers_seleccionados = list(lista_wl)
-                st.rerun()
-
-    st.write("")
-
-    # 2. Filtro de universo y Buscador desplegable con mouse
-    st.markdown("#### 🎯 2. Selector Visual (Haz clic para agregar o quitar activos)")
+    # 1. Filtros de Universo y Sector
     col_f1, col_f2 = st.columns([1.6, 2.4])
     with col_f1:
         filtro_tipo = st.radio(
@@ -220,10 +204,11 @@ def render_inicio_seleccion():
             horizontal=False
         )
     with col_f2:
-        sectores_disp = ["Todos los sectores"] + sorted(list({u["sector"] for u in universo}))
+        sectores_base = sorted(list({u["sector"] for u in universo if u["sector"] not in ("Otros CEDEARs BYMA", "Panel General BYMA")}))
+        extras = [s for s in ("Otros CEDEARs BYMA", "Panel General BYMA") if any(u["sector"] == s for u in universo)]
+        sectores_disp = ["Todos los sectores"] + sectores_base + extras
         filtro_sector = st.selectbox("Filtrar por sector:", sectores_disp)
 
-    # Construir opciones filtradas manteniendo siempre los ya seleccionados visibles
     opciones_filtradas = []
     for u in universo:
         if filtro_tipo == "Solo CEDEARs (Subyacente USD)" and u["tipo"] != "CEDEAR → USD":
@@ -238,6 +223,7 @@ def render_inicio_seleccion():
         if t_sel not in opciones_filtradas:
             opciones_filtradas.insert(0, t_sel)
 
+    # 2. Barra desplegable de selección (vacía por defecto)
     seleccion_actual = st.multiselect(
         "Haz clic en la barra para desplegar y seleccionar activos con el mouse (máx. 30):",
         options=opciones_filtradas,
@@ -249,7 +235,7 @@ def render_inicio_seleccion():
     if seleccion_actual != st.session_state.tickers_seleccionados:
         st.session_state.tickers_seleccionados = seleccion_actual
 
-    # 3. Explorador interactivo con casillas de verificación (Checkbox table)
+    # 3. Explorador con casillas de verificación (Checkbox table)
     with st.expander("📋 Explorador con Casillas de Verificación (Tildar con el mouse)", expanded=False):
         df_cat = pd.DataFrame([
             {
@@ -266,12 +252,13 @@ def render_inicio_seleccion():
             and (filtro_sector == "Todos los sectores" or u["sector"] == filtro_sector)
         ])
         if not df_cat.empty:
+            st.caption(f"Mostrando {len(df_cat)} activos disponibles en este filtro.")
             df_editado = st.data_editor(
                 df_cat,
                 hide_index=True,
                 use_container_width=True,
                 disabled=["Ticker", "Empresa / Descripción", "Mercado", "Sector"],
-                height=260,
+                height=300,
                 key="editor_catalogo_byma"
             )
             if st.button("✅ Aplicar selección marcada en la tabla", key="btn_aplicar_tabla"):
@@ -303,7 +290,7 @@ def render_inicio_seleccion():
                 else:
                     st.warning("No se encontraron tickers válidos en el archivo.")
         with c_man:
-            manual_raw = st.text_input("Agregar tickers manuales (separados por coma):", placeholder="Ej: KO, VALE, TGSU2.BA")
+            manual_raw = st.text_input("Agregar tickers manuales (separados por coma):", placeholder="Ej: ISRG, VRTX, TGSU2.BA")
             if st.button("➕ Sumar a mi lista", key="btn_sumar_manual") and manual_raw:
                 nuevos = list(st.session_state.tickers_seleccionados)
                 for raw_t in manual_raw.split(","):
@@ -319,8 +306,8 @@ def render_inicio_seleccion():
     c_act1, c_act2, c_act3 = st.columns([2.6, 1.1, 1.0])
     with c_act1:
         total_sel = len(st.session_state.tickers_seleccionados)
-        badge_fuente = "🟢 Catálogo BYMA sincronizado en vivo" if fuente_live else "🟡 Catálogo BYMA local cargado"
-        st.markdown(f"**Activos listos para analizar:** `{total_sel} / 30` · {badge_fuente}")
+        badge_fuente = f"🟢 {len(universo)} activos disponibles (BYMA en vivo)" if fuente_live else f"🟡 {len(universo)} activos disponibles (Catálogo BYMA)"
+        st.markdown(f"**Activos seleccionados:** `{total_sel} / 30` · {badge_fuente}")
     with c_act2:
         if st.button("🗑️ Vaciar Lista", use_container_width=True):
             st.session_state.tickers_seleccionados = []
