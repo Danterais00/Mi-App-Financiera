@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v19.3 - Fase 4: Entry Score, Matriz Calidad/Timing & Spread ROIC-WACC"
+APP_VERSION = "v20.2 - Radar Técnico Completo (EMAs, DMI/ADX, Doble/Triple Piso-Techo & Blindaje UI)"
 
 inyectar_css()
 st.markdown('''
@@ -954,39 +954,153 @@ else:
                 ).properties(height=250).configure_view(strokeOpacity=0), width="stretch")
 
         elif menu_seccion == "Análisis Técnico":
-            st.header("Osciladores y Tendencias")
+            st.header("📡 Radar Técnico de Mediano y Largo Plazo (Subyacente USD & CEDEAR ARS)")
+            st.caption("Integra tendencia semanal (SMA 30W Weinstein), medias dinámicas (EMA 21, SMA 50/200), DMI/ADX, RSI, MACD, volumen relativo, patrones de Doble/Triple Piso-Techo y máximos históricos (ATH).")
             df_tec = pd.DataFrame(st.session_state.df_tec).set_index("Ticker").T
             if not df_tec.empty:
-                h6 = '<div class="table-container"><table class="custom-table"><tr><th>Indicador Técnico</th>'
+                h6 = '<div class="table-container freeze-table-container freeze-1col"><table class="custom-table"><tr class="row-sticky-1"><th class="sticky-col-1">Indicador Técnico</th>'
                 for col in df_tec.columns:
                     logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                     h6 += f'<th>{logo_html}{col}</th>'
                 h6 += '</tr>'
                 for idx in df_tec.index:
-                    h6 += f'<tr><td class="col-header">{idx}</td>'
+                    row_cls = ' class="row-sticky-2"' if idx == "Empresa" else ''
+                    h6 += f'<tr{row_cls}><td class="col-header sticky-col-1">{idx}</td>'
                     for col in df_tec.columns:
                         val = df_tec.loc[idx, col]; cls = ""
-                        if pd.isna(val) or val is None: v_sh = "-"
+                        if pd.isna(val) or val is None or val == "-":
+                            v_sh = "-"
+                        elif idx == "Empresa":
+                            v_sh = f"<b>{val}</b>"
+                        elif idx == "Tendencia Semanal":
+                            v_sh = str(val)
+                            if "Alcista" in v_sh: cls = "highlight-green"
+                            elif "Bajista" in v_sh: cls = "highlight-red"
+                        elif idx == "Dist. EMA 21d / SMA 50d":
+                            v_sh = str(val)
                         elif "Dist." in idx:
-                            v_f = float(val); v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
-                            if "200d" in idx and 0 <= v_f <= 5: cls = "highlight-green"
-                        elif "Fuerza Rel." in idx:
-                            v_f = float(val); v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
-                            if v_f >= 5: cls = "highlight-green"
-                            elif v_f <= -10: cls = "highlight-red"
+                            try:
+                                v_f = float(val)
+                                v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
+                                if "200d" in idx and 0 <= v_f <= 6: cls = "highlight-green"
+                            except (ValueError, TypeError):
+                                v_sh = str(val)
+                        elif idx == "RSI (14d) / MACD":
+                            v_sh = str(val)
+                            if "Alcista" in v_sh: cls = "highlight-green"
+                            elif "Bajista" in v_sh: cls = "highlight-red"
+                        elif idx == "DMI / ADX (14d)":
+                            v_sh = str(val)
+                            if "Alcista Fuerte" in v_sh: cls = "highlight-green"
+                            elif "Bajista Fuerte" in v_sh: cls = "highlight-red"
+                        elif idx == "Patrón / Nivel Clave":
+                            v_sh = str(val)
+                            if "Piso" in v_sh or "ATH" in v_sh: cls = "highlight-green"
+                            elif "Techo" in v_sh: cls = "highlight-red"
+                        elif idx == "Stop ATR / Riesgo-Benef.":
+                            v_sh = str(val)
+                            try:
+                                rr_n = float(v_sh.split("(1:")[-1].replace(")", "").strip())
+                                if rr_n >= 2.0: cls = "highlight-green"
+                                elif rr_n < 1.0: cls = "highlight-red"
+                            except Exception:
+                                pass
                         elif "Entry Score" in idx:
                             v_e = int(float(val)); v_sh = f"{v_e} / 100"
                             if v_e >= 75: cls = "highlight-green"
                             elif v_e < 45: cls = "highlight-red"
-                        elif "RSI" in idx and "Estado" not in idx: v_sh = f"{float(val):.2f}"
-                        elif "Estado" in idx:
+                        elif idx == "Propuesta Acción":
                             v_sh = str(val)
-                            if "Oportunidad" in val: cls = "highlight-green"
-                            elif "Eufórico" in val: cls = "highlight-red"
-                        else: v_sh = str(val)
+                            if "🟢" in v_sh: cls = "highlight-green"
+                            elif "🔴" in v_sh or "🟠" in v_sh: cls = "highlight-red"
+                        else:
+                            v_sh = str(val)
                         h6 += f'<td class="{cls}">{v_sh}</td>'
                     h6 += '</tr>'
                 st.markdown(h6 + '</table></div>', unsafe_allow_html=True)
+
+            # Selector de Inspección Gráfica Individual (toma automáticamente los activos sincronizados en la sesión)
+            st.write("")
+            st.subheader("📈 Inspección Gráfica Individual (Precio USD, EMA 21, SMA 50/200, Pisos/Techos & RSI)")
+            tickers_disp = [t for t in st.session_state.get("tickers", []) if t in st.session_state.analisis]
+            if tickers_disp:
+                col_sel_g, col_kpi_g = st.columns([1.3, 2.7])
+                with col_sel_g:
+                    tk_graf = st.selectbox(
+                        "Seleccionar activo de tu cartera sincronizada:",
+                        options=tickers_disp,
+                        format_func=lambda x: f"{x} — {st.session_state.analisis[x].get('nombre', x)}",
+                        key="select_grafico_tecnico"
+                    )
+                meta_g = st.session_state.analisis.get(tk_graf, {})
+                with col_kpi_g:
+                    sop_u = meta_g.get("soporte_usd")
+                    res_u = meta_g.get("resistencia_usd")
+                    stp_u = meta_g.get("stop_atr_usd")
+                    dic_t = meta_g.get("dictamen_tec", "-")
+                    pat_t = meta_g.get("patron_chartista", "-")
+                    st.markdown((
+                        f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:10px 14px; font-size:0.84rem; color:#cbd5e1; margin-top:22px;'>"
+                        f"<strong>{dic_t}</strong> &nbsp;|&nbsp; Patrón: <span style='color:#ffd54f;'>{pat_t}</span><br>"
+                        f"Piso ({meta_g.get('tipo_piso_str', '-')}): <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
+                        f"Techo ({meta_g.get('tipo_techo_str', '-')}): <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
+                        f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span>"
+                        f"</div>"
+                    ) if (sop_u and res_u and stp_u) else f"<div style='padding-top:26px; color:#cbd5e1;'><strong>{dic_t}</strong></div>", unsafe_allow_html=True)
+
+                recs = meta_g.get("chart_records", [])
+                if recs:
+                    df_g = pd.DataFrame(recs)
+                    df_g["Fecha"] = pd.to_datetime(df_g["Fecha"])
+
+                    # Panel superior: Precio + EMA21 + SMA50 + SMA200 + Líneas horizontales de Soporte, Resistencia y Stop
+                    cols_serie = [c for c in ["Precio", "EMA21", "SMA50", "SMA200"] if c in df_g.columns]
+                    df_lines = df_g.melt(id_vars=["Fecha"], value_vars=cols_serie, var_name="Serie", value_name="Valor").dropna()
+                    escala_colores = alt.Scale(
+                        domain=["Precio", "EMA21", "SMA50", "SMA200"],
+                        range=["#ffffff", "#38bdf8", "#2ecca6", "#ffd54f"]
+                    )
+                    base_price = alt.Chart(df_lines).mark_line(strokeWidth=2).encode(
+                        x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%b %y")),
+                        y=alt.Y("Valor:Q", title="Precio Subyacente (USD)", scale=alt.Scale(zero=False)),
+                        color=alt.Color("Serie:N", scale=escala_colores, legend=alt.Legend(orient="top", title=None)),
+                        tooltip=[alt.Tooltip("Fecha:T", format="%Y-%m-%d"), "Serie:N", alt.Tooltip("Valor:Q", format="$.2f")]
+                    )
+
+                    capas = [base_price]
+                    niveles_h = []
+                    if meta_g.get("resistencia_usd"):
+                        niveles_h.append({"Nivel": f"Techo: {meta_g.get('tipo_techo_str', '')}", "PrecioNivel": meta_g["resistencia_usd"], "Color": "#4d8bf0"})
+                    if meta_g.get("soporte_usd"):
+                        niveles_h.append({"Nivel": f"Piso: {meta_g.get('tipo_piso_str', '')}", "PrecioNivel": meta_g["soporte_usd"], "Color": "#2ecca6"})
+                    if meta_g.get("stop_atr_usd"):
+                        niveles_h.append({"Nivel": f"Stop ATR (${meta_g['stop_atr_usd']:,.2f})", "PrecioNivel": meta_g["stop_atr_usd"], "Color": "#ff6b6b"})
+
+                    if niveles_h:
+                        df_niv = pd.DataFrame(niveles_h)
+                        reglas = alt.Chart(df_niv).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(
+                            y="PrecioNivel:Q",
+                            color=alt.Color("Color:N", scale=None),
+                            tooltip=["Nivel:N"]
+                        )
+                        capas.append(reglas)
+
+                    chart_precio = alt.layer(*capas).properties(height=300)
+
+                    # Panel inferior: RSI (14d) con bandas 30 y 70
+                    df_rsi = df_g[["Fecha", "RSI"]].dropna()
+                    rsi_line = alt.Chart(df_rsi).mark_line(color="#a78bfa", strokeWidth=1.8).encode(
+                        x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%b %y")),
+                        y=alt.Y("RSI:Q", title="RSI (14d)", scale=alt.Scale(domain=[0, 100])),
+                        tooltip=[alt.Tooltip("Fecha:T", format="%Y-%m-%d"), alt.Tooltip("RSI:Q", format=".1f")]
+                    )
+                    bandas_rsi = alt.Chart(pd.DataFrame({"y": [30, 70]})).mark_rule(strokeDash=[3, 3], color="#64748b").encode(y="y:Q")
+                    chart_rsi = alt.layer(rsi_line, bandas_rsi).properties(height=120)
+
+                    chart_combinado = alt.vconcat(chart_precio, chart_rsi).configure_view(strokeOpacity=0)
+                    st.altair_chart(chart_combinado, width="stretch")
+                else:
+                    st.info("No hay suficiente historial diario para graficar este activo.")
 
         elif menu_seccion == "Top 5 Elite":
             es_agresivo = "Agresivo" in modo_estrategia
@@ -1098,10 +1212,13 @@ else:
                         e_lbl = ana[ticker].get("entry_label", "Neutral")
                         rs_spy = ana[ticker].get("rs_spy_6m")
                         rs_txt = f" · Rel. SPY 6M: {rs_spy:+.1f}%" if rs_spy is not None else ""
+                        dic_t5 = ana[ticker].get("dictamen_tec", e_lbl)
+                        tend_w5 = ana[ticker].get("tend_semanal", "")
+                        w_txt = f" · {tend_w5}" if tend_w5 and "Sin datos" not in tend_w5 else ""
                         if r_rsi and d_sma is not None:
-                            tec_str = f"<strong>Entry Score {e_sc}/100 ({e_lbl})</strong> · RSI {r_rsi:.1f} · {d_sma:+.1f}% vs SMA200{rs_txt}"
+                            tec_str = f"<strong>{dic_t5}</strong> · Entry Score {e_sc}/100{w_txt} · RSI {r_rsi:.1f} · {d_sma:+.1f}% vs SMA200{rs_txt}"
                         else:
-                            tec_str = f"Entry Score {e_sc}/100 ({e_lbl})"
+                            tec_str = f"<strong>{dic_t5}</strong> · Entry Score {e_sc}/100"
 
                         c_ars = get_val(dft, "CEDEAR Precio (ARS)", ticker)
                         c_ccl = get_val(dft, "CCL Implícito ($)", ticker)
