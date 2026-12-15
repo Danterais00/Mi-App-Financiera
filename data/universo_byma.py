@@ -1,15 +1,45 @@
+import re
+import html
 import requests
 import pandas as pd
+import yfinance as yf
 import streamlit as st
 import io
+from concurrent.futures import ThreadPoolExecutor
+
+try:
+    from curl_cffi import requests as curl_requests
+    HAS_CURL_CFFI = True
+except ImportError:
+    HAS_CURL_CFFI = False
 
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     'Accept': 'application/json, text/plain, */*'
 }
 
-# Catálogo completo de Acciones Locales Merval (.BA) y CEDEARs vigentes en BYMA/Comafi
-# clasificados por Sector GICS para que los filtros sectoriales muestren el universo completo.
+MAPA_SECTOR_GICS = {
+    "Technology": "Tecnología",
+    "Information Technology": "Tecnología",
+    "Healthcare": "Salud",
+    "Health Care": "Salud",
+    "Financial": "Financiero",
+    "Financial Services": "Financiero",
+    "Financials": "Financiero",
+    "Energy": "Energía",
+    "Consumer Cyclical": "Cons. Discrecional",
+    "Consumer Discretionary": "Cons. Discrecional",
+    "Consumer Defensive": "Cons. Básico",
+    "Consumer Staples": "Cons. Básico",
+    "Industrials": "Industriales",
+    "Basic Materials": "Materiales",
+    "Materials": "Materiales",
+    "Utilities": "Utilities",
+    "Real Estate": "Real Estate",
+    "Communication Services": "Comunicaciones",
+}
+
+# Catálogo base ampliado (Respaldo instantáneo 0 ms con ~300 CEDEARs y 42 acciones locales preclasificados)
 CATALOGO_BASE = [
     # =========================================================================
     # ACCIONES LOCALES ARGENTINA (MERVAL LÍDER Y PANEL GENERAL)
@@ -58,10 +88,11 @@ CATALOGO_BASE = [
     {"ticker": "RICH.BA", "nombre": "Laboratorios Richmond", "tipo": "Local ARS", "sector": "Salud"},
 
     # =========================================================================
-    # CEDEARS - SECTOR SALUD (COBERTURA COMPLETA BYMA / COMAFI)
+    # CEDEARS - SECTOR SALUD
     # =========================================================================
     {"ticker": "ABBV", "nombre": "AbbVie Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "ABT", "nombre": "Abbott Laboratories (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
+    {"ticker": "ALC", "nombre": "Alcon Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "AMGN", "nombre": "Amgen Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "AZN", "nombre": "AstraZeneca plc (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "BAX", "nombre": "Baxter International (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
@@ -88,6 +119,7 @@ CATALOGO_BASE = [
     {"ticker": "MDT", "nombre": "Medtronic plc (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "MRK", "nombre": "Merck & Co. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "MRNA", "nombre": "Moderna Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
+    {"ticker": "NTRA", "nombre": "Natera Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "NVS", "nombre": "Novartis AG (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "NVO", "nombre": "Novo Nordisk A/S (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
     {"ticker": "PFE", "nombre": "Pfizer Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Salud"},
@@ -108,6 +140,7 @@ CATALOGO_BASE = [
     {"ticker": "ADBE", "nombre": "Adobe Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "ADI", "nombre": "Analog Devices (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "ADP", "nombre": "Automatic Data Processing (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "ALAB", "nombre": "Astera Labs Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "AMAT", "nombre": "Applied Materials (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "AMD", "nombre": "Advanced Micro Devices (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "ANET", "nombre": "Arista Networks (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
@@ -124,6 +157,7 @@ CATALOGO_BASE = [
     {"ticker": "FIS", "nombre": "Fidelity National Info (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "FTNT", "nombre": "Fortinet Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "GLOB", "nombre": "Globant S.A. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "GLW", "nombre": "Corning Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "HPQ", "nombre": "HP Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "IBM", "nombre": "IBM Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "INFY", "nombre": "Infosys Ltd. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
@@ -135,6 +169,7 @@ CATALOGO_BASE = [
     {"ticker": "MSFT", "nombre": "Microsoft Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "MU", "nombre": "Micron Technology (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "NOW", "nombre": "ServiceNow Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "NTAP", "nombre": "NetApp Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "NVDA", "nombre": "NVIDIA Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "NXPI", "nombre": "NXP Semiconductors (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "ORCL", "nombre": "Oracle Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
@@ -145,12 +180,14 @@ CATALOGO_BASE = [
     {"ticker": "SHOP", "nombre": "Shopify Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "SNOW", "nombre": "Snowflake Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "SONY", "nombre": "Sony Group Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "STX", "nombre": "Seagate Technology (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "TEAM", "nombre": "Atlassian Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "TSM", "nombre": "Taiwan Semiconductor (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "TWLO", "nombre": "Twilio Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "TXN", "nombre": "Texas Instruments (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "UBER", "nombre": "Uber Technologies (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "WDAY", "nombre": "Workday Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "WDC", "nombre": "Western Digital (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
     {"ticker": "ZM", "nombre": "Zoom Video Communications (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
 
     # =========================================================================
@@ -292,6 +329,7 @@ CATALOGO_BASE = [
     {"ticker": "GS", "nombre": "Goldman Sachs (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "HOOD", "nombre": "Robinhood Markets (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "HSBC", "nombre": "HSBC Holdings (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
+    {"ticker": "IBKR", "nombre": "Interactive Brokers (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "ICE", "nombre": "Intercontinental Exchange (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "ITUB", "nombre": "Itaú Unibanco (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "JPM", "nombre": "JPMorgan Chase (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
@@ -299,6 +337,7 @@ CATALOGO_BASE = [
     {"ticker": "MET", "nombre": "MetLife Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "MMC", "nombre": "Marsh & McLennan (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "MS", "nombre": "Morgan Stanley (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
+    {"ticker": "NMR", "nombre": "Nomura Holdings (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "NU", "nombre": "Nu Holdings / Nubank (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "PGR", "nombre": "Progressive Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
     {"ticker": "PYPL", "nombre": "PayPal Holdings (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
@@ -329,6 +368,7 @@ CATALOGO_BASE = [
     {"ticker": "FDX", "nombre": "FedEx Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
     {"ticker": "GD", "nombre": "General Dynamics (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
     {"ticker": "GE", "nombre": "GE Aerospace (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "GEV", "nombre": "GE Vernova Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
     {"ticker": "HON", "nombre": "Honeywell International (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
     {"ticker": "ITW", "nombre": "Illinois Tool Works (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
     {"ticker": "JCI", "nombre": "Johnson Controls (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
@@ -378,18 +418,24 @@ CATALOGO_BASE = [
     {"ticker": "X", "nombre": "United States Steel (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Materiales"},
 
     # =========================================================================
-    # CEDEARS - SECTOR UTILITIES & REAL ESTATE
+    # CEDEARS - SECTOR UTILITIES & REAL ESTATE (INCLUYE ELPC, CIG, EXC, PCG, PPL, TLN)
     # =========================================================================
     {"ticker": "AEP", "nombre": "American Electric Power (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "CEPU", "nombre": "Central Puerto ADR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "CIG", "nombre": "Companhia Energética de Minas Gerais / CEMIG (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "D", "nombre": "Dominion Energy (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "DUK", "nombre": "Duke Energy (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "EDN", "nombre": "Edenor ADR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "EBR", "nombre": "Eletrobras (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "ELPC", "nombre": "Companhia Paranaense de Energia / COPEL (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "EXC", "nombre": "Exelon Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "NEE", "nombre": "NextEra Energy (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "NGG", "nombre": "National Grid (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "PCG", "nombre": "PG&E Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "PPL", "nombre": "PPL Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "SBS", "nombre": "Sabesp (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "SO", "nombre": "Southern Company (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "TLN", "nombre": "Talen Energy Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
     {"ticker": "AMT", "nombre": "American Tower Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
     {"ticker": "CCI", "nombre": "Crown Castle Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
     {"ticker": "CRESY", "nombre": "Cresud ADR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
@@ -399,23 +445,29 @@ CATALOGO_BASE = [
     {"ticker": "PLD", "nombre": "Prologis Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
     {"ticker": "PSA", "nombre": "Public Storage (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
     {"ticker": "SPG", "nombre": "Simon Property Group (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
+    {"ticker": "WELL", "nombre": "Welltower Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Real Estate"},
 
     # =========================================================================
     # CEDEARS - ETFs EN BYMA
     # =========================================================================
     {"ticker": "ARKK", "nombre": "ARK Innovation ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "BBAX", "nombre": "JPMorgan BetaBuilders Developed Asia ex-Japan (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "BBCA", "nombre": "JPMorgan BetaBuilders Canada ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "CORN", "nombre": "Teucrium Corn Fund (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "DIA", "nombre": "SPDR Dow Jones ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "EEM", "nombre": "iShares Emerging Markets (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "EWZ", "nombre": "iShares MSCI Brazil (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "FXI", "nombre": "iShares China Large-Cap (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "GDX", "nombre": "VanEck Gold Miners ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "GLD", "nombre": "SPDR Gold Shares (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "GSG", "nombre": "iShares S&P GSCI Commodity-Indexed Trust (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "IBIT", "nombre": "iShares Bitcoin Trust ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "IJH", "nombre": "iShares Core S&P Mid-Cap (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "IWM", "nombre": "iShares Russell 2000 (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "QQQ", "nombre": "Invesco QQQ Nasdaq 100 (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "SLV", "nombre": "iShares Silver Trust (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "SMH", "nombre": "VanEck Semiconductor ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "SOYB", "nombre": "Teucrium Soybean Fund (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "SPY", "nombre": "SPDR S&P 500 ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "URA", "nombre": "Global X Uranium ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "XLE", "nombre": "Energy Select Sector SPDR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
@@ -428,11 +480,133 @@ CATALOGO_BASE = [
     {"ticker": "XLY", "nombre": "Consumer Discretionary SPDR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
 ]
 
+# Símbolos cuya letra D o C al final es parte legítima de su ticker base y NO una especie MEP/Cable
+TICKERS_BASE_TERMINADOS_EN_D_C = {
+    "AMD", "BBD", "BIDU", "BUD", "C", "CAT", "COST", "CRWD", "DD", "D", "DIS",
+    "DOCU", "ED", "ELPC", "FDX", "GD", "GILD", "GLD", "HD", "HOOD", "HPQ",
+    "IBKR", "INTC", "JD", "KHC", "LLY", "LMT", "MCD", "MDT", "MMC", "NEE",
+    "NOC", "NTAP", "NVO", "OXY", "PDD", "PG", "PLD", "QCOM", "RIG", "SBUX",
+    "SID", "SLB", "SNAP", "SPOT", "STX", "T", "TGT", "TMO", "TRIP", "TSLA",
+    "UNH", "V", "VZ", "WBD", "WDC", "WM", "WMT", "X", "YPF", "ZM", "ZTS"
+}
+
+def _es_especie_duplicada_usd(sym, mapa_conocidos):
+    """
+    Filtra especies duplicadas en dólares (MEP termina en D, Cable termina en C)
+    conservando intactos los tickers base reales (ej. AMD, MCD, HD, ELPC, etc.).
+    """
+    if not sym or len(sym) < 2:
+        return True
+    if sym in mapa_conocidos or sym in TICKERS_BASE_TERMINADOS_EN_D_C:
+        return False
+    if sym[-1] in ("D", "C"):
+        raiz = sym[:-1]
+        if raiz in mapa_conocidos or raiz in TICKERS_BASE_TERMINADOS_EN_D_C:
+            return True
+    return False
+
+def _crear_sesion_ligera():
+    if HAS_CURL_CFFI:
+        try:
+            return curl_requests.Session(impersonate="chrome")
+        except Exception:
+            pass
+    s = requests.Session()
+    s.headers.update(HEADERS)
+    return s
+
+def _autoclasificar_ticker_nuevo(ticker):
+    """
+    Capa 2 Autónoma: Para cualquier CEDEAR nuevo detectado en vivo que no esté en CATALOGO_BASE,
+    consulta su Nombre Oficial y Sector GICS real en Finviz (con fallback a Yahoo Finance).
+    """
+    t_fv = ticker.replace(".", "-")
+    sesion = _crear_sesion_ligera()
+
+    # 1. Intentar Finviz (rápido, sin bloqueos 401 crumb)
+    try:
+        resp = sesion.get(f"https://finviz.com/quote.ashx?t={t_fv}", timeout=7)
+        if resp.status_code == 200 and "snapshot-table2" in resp.text:
+            page = resp.text
+            nombre_emp = None
+            m_name = re.search(r'class="quote-header_ticker-wrapper_company[^"]*"[^>]*>(.*?)</a>', page, flags=re.DOTALL)
+            if not m_name:
+                m_name = re.search(r'<h2[^>]*class="[^"]*company[^"]*"[^>]*>(.*?)</h2>', page, flags=re.DOTALL)
+            if m_name:
+                nombre_emp = html.unescape(re.sub(r'<[^>]+>', '', m_name.group(1))).strip()
+
+            sector_gics = None
+            m_sec = re.search(r'f=sec_[^"]*"[^>]*>(.*?)</a>', page, flags=re.DOTALL)
+            if m_sec:
+                raw_sec = html.unescape(re.sub(r'<[^>]+>', '', m_sec.group(1))).strip()
+                if "Exchange Traded Fund" in raw_sec or "ETF" in (nombre_emp or ""):
+                    sector_gics = "ETFs"
+                else:
+                    sector_gics = MAPA_SECTOR_GICS.get(raw_sec)
+
+            if nombre_emp or sector_gics:
+                return {
+                    "ticker": ticker,
+                    "nombre": f"{nombre_emp or ticker} (CEDEAR)",
+                    "tipo": "CEDEAR → USD",
+                    "sector": sector_gics or "Otros CEDEARs BYMA"
+                }
+    except Exception:
+        pass
+
+    # 2. Fallback a Yahoo Finance info si Finviz no lo tiene
+    try:
+        info = yf.Ticker(ticker, session=sesion).info or {}
+        nombre_yf = info.get("longName") or info.get("shortName")
+        quote_type = str(info.get("quoteType", "")).upper()
+        raw_sec_yf = info.get("sector")
+        if quote_type == "ETF":
+            sec_yf = "ETFs"
+        else:
+            sec_yf = MAPA_SECTOR_GICS.get(raw_sec_yf) if raw_sec_yf else None
+
+        if nombre_yf or sec_yf:
+            return {
+                "ticker": ticker,
+                "nombre": f"{nombre_yf or ticker} (CEDEAR)",
+                "tipo": "CEDEAR → USD",
+                "sector": sec_yf or "Otros CEDEARs BYMA"
+            }
+    except Exception:
+        pass
+
+    return {
+        "ticker": ticker,
+        "nombre": f"{ticker} (CEDEAR BYMA)",
+        "tipo": "CEDEAR → USD",
+        "sector": "Otros CEDEARs BYMA"
+    }
+
+@st.cache_data(ttl=604800, show_spinner=False)
+def _autoclasificar_lote_cedears(tickers_desconocidos):
+    """Clasifica en paralelo cualquier grupo de CEDEARs nuevos y cachea por 7 días."""
+    if not tickers_desconocidos:
+        return {}
+    resultados = {}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futuros = {pool.submit(_autoclasificar_ticker_nuevo, t): t for t in tickers_desconocidos}
+        for fut, t in futuros.items():
+            try:
+                resultados[t] = fut.result(timeout=12)
+            except Exception:
+                resultados[t] = {
+                    "ticker": t,
+                    "nombre": f"{t} (CEDEAR BYMA)",
+                    "tipo": "CEDEAR → USD",
+                    "sector": "Otros CEDEARs BYMA"
+                }
+    return resultados
+
 def normalizar_ticker_byma(raw_ticker, conocidos_locales=None):
     """
     Convierte cualquier símbolo ingresado o importado de un broker argentino:
     - Acción local argentina (ej. GGAL o GGAL.BA) -> GGAL.BA.
-    - CEDEAR (ej. AAPL, ISRG, VRTX) -> subyacente USD (AAPL, ISRG, VRTX).
+    - CEDEAR (ej. AAPL, ISRG, VRTX, ELPC) -> subyacente USD (AAPL, ISRG, VRTX, ELPC).
     """
     if not raw_ticker:
         return None
@@ -461,36 +635,42 @@ def normalizar_ticker_byma(raw_ticker, conocidos_locales=None):
 @st.cache_data(ttl=3600, show_spinner=False)
 def obtener_universo_byma():
     """
-    Combina el catálogo completo sectorizado con los tickers operados en vivo en BYMA
-    (data912.com/live/arg_cedears y arg_stocks).
+    Arquitectura sustentable de 3 capas:
+    1) Base instantánea preclasificada (CATALOGO_BASE con >300 activos).
+    2) Sincronización en vivo con BYMA (data912.com/live/arg_cedears y arg_stocks) filtrando duplicados D/C.
+    3) Autoclasificación automática de Nombre Oficial y Sector GICS para cualquier ticker nuevo detectado.
     """
     mapa = {item["ticker"]: dict(item) for item in CATALOGO_BASE}
     locales_set = {item["ticker"] for item in CATALOGO_BASE if item["tipo"] == "Local ARS"}
     fuente_live = False
+    cedears_nuevos = []
 
     try:
-        r_ced = requests.get("https://data912.com/live/arg_cedears", headers=HEADERS, timeout=5)
+        r_ced = requests.get("https://data912.com/live/arg_cedears", headers=HEADERS, timeout=6)
         if r_ced.status_code == 200:
             data_c = r_ced.json()
             if isinstance(data_c, list) and len(data_c) > 0:
                 fuente_live = True
                 for row in data_c:
                     sym = str(row.get("symbol", "")).strip().upper()
-                    if not sym or len(sym) > 6 or sym.endswith("D") or sym.endswith("C"):
+                    if not sym or len(sym) > 7:
+                        continue
+                    if _es_especie_duplicada_usd(sym, mapa):
                         continue
                     t_norm = normalizar_ticker_byma(sym, locales_set)
                     if t_norm and t_norm not in mapa and not t_norm.endswith(".BA"):
-                        mapa[t_norm] = {
-                            "ticker": t_norm,
-                            "nombre": f"{t_norm} (CEDEAR BYMA)",
-                            "tipo": "CEDEAR → USD",
-                            "sector": "Otros CEDEARs BYMA"
-                        }
+                        if t_norm not in cedears_nuevos:
+                            cedears_nuevos.append(t_norm)
     except Exception:
         pass
 
+    if cedears_nuevos:
+        clasificados = _autoclasificar_lote_cedears(tuple(sorted(cedears_nuevos)))
+        for t_nuevo, meta_nuevo in clasificados.items():
+            mapa[t_nuevo] = meta_nuevo
+
     try:
-        r_stk = requests.get("https://data912.com/live/arg_stocks", headers=HEADERS, timeout=5)
+        r_stk = requests.get("https://data912.com/live/arg_stocks", headers=HEADERS, timeout=6)
         if r_stk.status_code == 200:
             data_s = r_stk.json()
             if isinstance(data_s, list) and len(data_s) > 0:
