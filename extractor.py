@@ -1,11 +1,11 @@
-import re
 import time
+import re
+import html
 import requests
 import yfinance as yf
 import pandas as pd
 import numpy as np
 import streamlit as st
-from bs4 import BeautifulSoup
 
 try:
     from curl_cffi import requests as curl_requests
@@ -18,10 +18,36 @@ SEC_HEADERS = {
     "Accept-Encoding": "gzip, deflate"
 }
 
-WEB_HEADERS = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-US,en;q=0.9"
+DOMINIOS_CONOCIDOS = {
+    "AAPL": "apple.com", "MSFT": "microsoft.com", "NVDA": "nvidia.com",
+    "GOOGL": "abc.xyz", "GOOG": "abc.xyz", "AMZN": "amazon.com",
+    "META": "meta.com", "TSLA": "tesla.com", "MELI": "mercadolibre.com",
+    "AMD": "amd.com", "AVGO": "broadcom.com", "QCOM": "qualcomm.com",
+    "INTC": "intel.com", "TSM": "tsmc.com", "ASML": "asml.com",
+    "ORCL": "oracle.com", "CRM": "salesforce.com", "ADBE": "adobe.com",
+    "NFLX": "netflix.com", "DIS": "thewaltdisneycompany.com", "UBER": "uber.com",
+    "GLOB": "globant.com", "PLTR": "palantir.com", "VIST": "vistaenergy.com",
+    "YPF": "ypf.com", "YPFD.BA": "ypf.com", "PBR": "petrobras.com.br",
+    "XOM": "exxonmobil.com", "CVX": "chevron.com", "BP": "bp.com",
+    "SHEL": "shell.com", "SLB": "slb.com", "OXY": "oxy.com",
+    "ET": "energytransfer.com", "TEN": "tenaris.com", "PAM": "pampaenergia.com",
+    "PAMP.BA": "pampaenergia.com", "TGS": "tgs.com.ar", "TGSU2.BA": "tgs.com.ar",
+    "JPM": "jpmorganchase.com", "BAC": "bankofamerica.com", "WFC": "wellsfargo.com",
+    "C": "citigroup.com", "GS": "goldmansachs.com", "MS": "morganstanley.com",
+    "BRK-B": "berkshirehathaway.com", "V": "visa.com", "MA": "mastercard.com",
+    "NU": "nubank.com.br", "ITUB": "itau.com.br", "BBD": "bradesco.com.br",
+    "GGAL": "gfgsa.com", "GGAL.BA": "gfgsa.com", "BMA": "macro.com.ar",
+    "BMA.BA": "macro.com.ar", "BBAR.BA": "bbva.com.ar", "SUPV.BA": "supervielle.com.ar",
+    "KO": "coca-colacompany.com", "PEP": "pepsico.com", "PG": "pg.com",
+    "WMT": "walmart.com", "COST": "costco.com", "MCD": "mcdonalds.com",
+    "NKE": "nike.com", "JNJ": "jnj.com", "LLY": "lilly.com",
+    "UNH": "unitedhealthgroup.com", "PFE": "pfizer.com", "CAT": "caterpillar.com",
+    "BA": "boeing.com", "GE": "geaerospace.com", "VALE": "vale.com",
+    "RIO": "riotinto.com", "GOLD": "barrick.com", "FCX": "fcx.com",
+    "CEPU.BA": "centralpuerto.com", "EDN.BA": "edenor.com", "TRAN.BA": "transener.com.ar",
+    "ALUA.BA": "aluar.com.ar", "TXAR.BA": "ternium.com", "LOMA.BA": "lomanegra.com",
+    "BYMA.BA": "byma.com.ar", "CRES.BA": "cresud.com.ar", "IRSA.BA": "irsa.com.ar",
+    "TECO2.BA": "telecom.com.ar"
 }
 
 def _crear_sesion_yahoo():
@@ -32,17 +58,16 @@ def _crear_sesion_yahoo():
         except Exception:
             pass
     s = requests.Session()
-    s.headers.update(WEB_HEADERS)
+    s.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    })
     return s
 
-def _obtener_info_resiliente(ticker, sesion, yahoo_bloqueado):
-    """Obtiene accion.info con corte rápido si Yahoo ya devolvió 401/429 en la sesión."""
+def _obtener_info_resiliente(ticker, sesion, max_reintentos=2):
+    """Obtiene accion.info con corte rápido ante bloqueo 401/429 para pasar a Finviz/SEC."""
     accion = yf.Ticker(ticker, session=sesion)
-    if yahoo_bloqueado:
-        return accion, {}, sesion, True
-
     info = {}
-    for intento in range(2):
+    for intento in range(max_reintentos):
         try:
             raw = accion.info
             if isinstance(raw, dict) and len(raw) > 5 and (
@@ -50,105 +75,115 @@ def _obtener_info_resiliente(ticker, sesion, yahoo_bloqueado):
                 raw.get('currentPrice') or raw.get('regularMarketPrice')
             ):
                 info = raw
-                return accion, info, sesion, False
-        except Exception:
-            pass
-        if intento == 0:
+                break
+        except Exception as e:
+            err_str = str(e).lower()
+            if "401" in err_str or "crumb" in err_str or "unauthorized" in err_str:
+                break
+        if intento < max_reintentos - 1:
             time.sleep(0.5)
             sesion = _crear_sesion_yahoo()
             accion = yf.Ticker(ticker, session=sesion)
+    return accion, info, sesion
 
-    # Si tras 2 intentos falla en el primer ticker, marcar Yahoo info como bloqueado para no perder 45s
-    return accion, {}, sesion, True
-
-def _parse_num_finviz(val_str):
-    if not val_str or val_str in ("-", "N/A"):
+def _parse_num_finviz(raw_str):
+    """Convierte valores de tabla Finviz ('37.23', '32.40%', '2.45B', '-1.20%') a float."""
+    if not raw_str:
         return None
-    s = val_str.strip().replace(",", "").replace("$", "")
+    s = html.unescape(str(raw_str)).strip()
+    if s in ("-", "N/A", "nan", "None", ""):
+        return None
+    es_pct = s.endswith("%")
+    s = s.replace("%", "").replace(",", "").replace("$", "").strip()
     mult = 1.0
-    if s.endswith("%"):
+    if s.endswith("T"):
+        mult = 1e12
         s = s[:-1]
-        mult = 0.01
     elif s.endswith("B"):
-        s = s[:-1]
         mult = 1e9
+        s = s[:-1]
     elif s.endswith("M"):
-        s = s[:-1]
         mult = 1e6
-    elif s.endswith("K"):
         s = s[:-1]
+    elif s.endswith("K"):
         mult = 1e3
+        s = s[:-1]
     try:
-        return float(s) * mult
+        val = float(s) * mult
+        return (val / 100.0) if es_pct else val
     except Exception:
         return None
 
+@st.cache_data(ttl=21600)
 def _obtener_respaldo_finviz(ticker):
-    """Capa 2: Extrae métricas de analistas y valuación futura desde Finviz sin API key."""
-    t_clean = ticker.replace(".BA", "").replace("-", ".")
-    url = f"https://finviz.com/quote.ashx?t={t_clean}"
+    """
+    Capa 2 Blindada: Extrae consenso institucional, precios objetivo, múltiplos futuros,
+    Payout, Short Interest, Beta, nombre y dominio desde Finviz cuando Yahoo bloquea info.
+    """
+    if ticker.endswith(".BA"):
+        return {}
+    t_fv = ticker.replace(".", "-")
+    url = f"https://finviz.com/quote.ashx?t={t_fv}"
+    sesion = _crear_sesion_yahoo()
     try:
-        if HAS_CURL_CFFI:
-            r = curl_requests.get(url, impersonate="chrome", timeout=10)
-        else:
-            r = requests.get(url, headers=WEB_HEADERS, timeout=10)
-        if r.status_code != 200:
-            return None
+        resp = sesion.get(url, timeout=10)
+        if resp.status_code != 200:
+            return {}
+        page = resp.text
+        if "snapshot-table2" not in page and "Target Price" not in page:
+            return {}
 
-        soup = BeautifulSoup(r.text, "lxml")
-        datos = {}
-
-        # Nombre empresa y sitio web oficial
-        title_link = soup.select_one("a.tab-link[href^='http']") or soup.select_one("h2.quote-header_ticker-wrapper_company a")
-        if title_link:
-            datos["empresa"] = title_link.get_text(strip=True)
-            href = title_link.get("href", "")
-            if href.startswith("http"):
-                datos["website"] = href
-        else:
-            h2 = soup.select_one("h2.quote-header_ticker-wrapper_company")
-            if h2:
-                datos["empresa"] = h2.get_text(strip=True)
-
-        # Tabla snapshot de ratios
-        tabla = soup.find("table", class_="snapshot-table2")
-        if not tabla:
-            return datos if datos else None
-
-        celdas = [td.get_text(strip=True) for td in tabla.find_all("td")]
+        # Extraer celdas clave-valor de la tabla principal de Finviz
+        celdas = re.findall(r'<td[^>]*class="snapshot-td2[^"]*"[^>]*>(.*?)</td>', page, flags=re.DOTALL)
+        limpias = [re.sub(r'<[^>]+>', '', c).strip() for c in celdas]
         kv = {}
-        for i in range(0, len(celdas) - 1, 2):
-            kv[celdas[i]] = celdas[i + 1]
+        for i in range(0, len(limpias) - 1, 2):
+            k = html.unescape(limpias[i]).strip()
+            v = html.unescape(limpias[i + 1]).strip()
+            if k:
+                kv[k] = v
 
-        datos["marketCap"] = _parse_num_finviz(kv.get("Market Cap"))
-        datos["per"] = _parse_num_finviz(kv.get("P/E"))
-        datos["forwardPE"] = _parse_num_finviz(kv.get("Forward P/E"))
-        datos["pegRatio"] = _parse_num_finviz(kv.get("PEG"))
-        datos["evEbitda"] = _parse_num_finviz(kv.get("EV/EBITDA"))
-        datos["targetPrice"] = _parse_num_finviz(kv.get("Target Price"))
-        datos["recom"] = _parse_num_finviz(kv.get("Recom"))
-        datos["payoutRatio"] = _parse_num_finviz(kv.get("Payout"))
-        datos["shortInterest"] = _parse_num_finviz(kv.get("Short Float"))
-        datos["grossMargin"] = _parse_num_finviz(kv.get("Gross Margin"))
-        datos["opMargin"] = _parse_num_finviz(kv.get("Oper. Margin"))
-        datos["profitMargin"] = _parse_num_finviz(kv.get("Profit Margin"))
-        datos["roe"] = _parse_num_finviz(kv.get("ROE"))
-        datos["roa"] = _parse_num_finviz(kv.get("ROA"))
-        datos["roic"] = _parse_num_finviz(kv.get("ROI"))
-        datos["debtEq"] = _parse_num_finviz(kv.get("Debt/Eq"))
-        datos["currRatio"] = _parse_num_finviz(kv.get("Current Ratio"))
-        datos["quickRatio"] = _parse_num_finviz(kv.get("Quick Ratio"))
-        datos["beta"] = _parse_num_finviz(kv.get("Beta"))
+        # Extraer nombre oficial y dominio web desde encabezado de Finviz
+        nombre_emp = None
+        m_name = re.search(r'class="quote-header_ticker-wrapper_company[^"]*"[^>]*>(.*?)</a>', page, flags=re.DOTALL)
+        if not m_name:
+            m_name = re.search(r'<h2[^>]*class="[^"]*company[^"]*"[^>]*>(.*?)</h2>', page, flags=re.DOTALL)
+        if m_name:
+            nombre_emp = html.unescape(re.sub(r'<[^>]+>', '', m_name.group(1))).strip()
 
-        div_raw = kv.get("Dividend %") or kv.get("Dividend TTM")
-        if div_raw and "%" in div_raw:
-            m_pct = re.search(r"([\d\.]+)%", div_raw)
-            if m_pct:
-                datos["divYield"] = float(m_pct.group(1)) / 100.0
+        dominio = None
+        if m_name:
+            m_href = re.search(r'href="https?://(?:www\.)?([^"/]+)', m_name.group(0))
+            if m_href and "finviz.com" not in m_href.group(1):
+                dominio = m_href.group(1).strip()
 
-        return datos
+        return {
+            "nombre": nombre_emp,
+            "dominio": dominio,
+            "precio": _parse_num_finviz(kv.get("Price")),
+            "target": _parse_num_finviz(kv.get("Target Price")),
+            "beta": _parse_num_finviz(kv.get("Beta")),
+            "vol_prom": _parse_num_finviz(kv.get("Avg Volume")),
+            "per": _parse_num_finviz(kv.get("P/E")),
+            "forward_pe": _parse_num_finviz(kv.get("Forward P/E")),
+            "peg": _parse_num_finviz(kv.get("PEG")),
+            "ev_ebitda": _parse_num_finviz(kv.get("EV/EBITDA")),
+            "recom": _parse_num_finviz(kv.get("Recom")),
+            "payout": _parse_num_finviz(kv.get("Payout")),
+            "short_float": _parse_num_finviz(kv.get("Short Float")),
+            "div_yield": _parse_num_finviz(kv.get("Dividend %") or kv.get("Dividend TTM")),
+            "mcap": _parse_num_finviz(kv.get("Market Cap")),
+            "roe": _parse_num_finviz(kv.get("ROE")),
+            "roa": _parse_num_finviz(kv.get("ROA")),
+            "gross_margin": _parse_num_finviz(kv.get("Gross Margin")),
+            "op_margin": _parse_num_finviz(kv.get("Oper. Margin")),
+            "profit_margin": _parse_num_finviz(kv.get("Profit Margin")),
+            "curr_ratio": _parse_num_finviz(kv.get("Current Ratio")),
+            "quick_ratio": _parse_num_finviz(kv.get("Quick Ratio")),
+            "debt_eq": _parse_num_finviz(kv.get("Debt/Eq")),
+        }
     except Exception:
-        return None
+        return {}
 
 @st.cache_data(ttl=86400)
 def _cargar_mapa_cik_sec():
@@ -171,25 +206,16 @@ def _cargar_mapa_cik_sec():
         pass
     return {}
 
-def _extraer_serie_anual_sec(facts_gaap, tags):
-    """Extrae serie anual (10-K / 20-F / 40-F) y detecta automáticamente la unidad monetaria."""
+def _extraer_serie_anual_sec(facts_us_gaap, tags):
+    """Extrae serie anual (10-K / 20-F) ordenada del año más reciente al más antiguo desde SEC EDGAR."""
     for tag in tags:
-        nodo = facts_gaap.get(tag)
+        nodo = facts_us_gaap.get(tag)
         if not nodo:
             continue
         units = nodo.get("units", {})
-        moneda_detectada = None
-        valores = None
-        for u_key in units.keys():
-            if u_key in ("USD", "BRL", "CNY", "JPY", "EUR", "GBP", "CAD", "ARS", "MXN", "CHF", "KRW", "TWD"):
-                moneda_detectada = u_key
-                valores = units[u_key]
-                break
-        if valores is None:
-            valores = units.get("shares") or next(iter(units.values()), None)
+        valores = units.get("USD") or units.get("shares") or units.get("USD/shares")
         if not valores:
             continue
-
         anuales = {}
         for v in valores:
             form = str(v.get("form", ""))
@@ -211,12 +237,11 @@ def _extraer_serie_anual_sec(facts_gaap, tags):
                 anuales[yr] = float(val)
         if anuales:
             ordenados = sorted(anuales.items(), key=lambda x: x[0], reverse=True)
-            serie = pd.Series([x[1] for x in ordenados], index=[x[0] for x in ordenados])
-            return serie, moneda_detectada
-    return None, None
+            return pd.Series([x[1] for x in ordenados], index=[x[0] for x in ordenados])
+    return None
 
 def _obtener_respaldo_sec_edgar(ticker):
-    """Capa 3: Extrae datos contables oficiales desde SEC EDGAR + moneda real de reporte."""
+    """Plan B Oficial: Extrae datos contables reales desde SEC EDGAR cuando Yahoo bloquea."""
     ticker_limpio = ticker.replace(".BA", "").replace("-", ".")
     mapa = _cargar_mapa_cik_sec()
     meta = mapa.get(ticker_limpio) or mapa.get(ticker)
@@ -232,25 +257,25 @@ def _obtener_respaldo_sec_edgar(ticker):
         if not gaap:
             return None
 
-        rev_s, m_rev = _extraer_serie_anual_sec(gaap, [
+        rev_s = _extraer_serie_anual_sec(gaap, [
             "Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
             "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet", "Revenue"
         ])
-        gp_s, _ = _extraer_serie_anual_sec(gaap, ["GrossProfit"])
-        ebit_s, _ = _extraer_serie_anual_sec(gaap, ["OperatingIncomeLoss", "ProfitLossFromOperatingActivities"])
-        ni_s, m_ni = _extraer_serie_anual_sec(gaap, ["NetIncomeLoss", "ProfitLoss"])
-        ocf_s, _ = _extraer_serie_anual_sec(gaap, ["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"])
-        capex_s, _ = _extraer_serie_anual_sec(gaap, ["PaymentsToAcquirePropertyPlantAndEquipment", "CapitalExpenditure"])
-        eq_s, m_eq = _extraer_serie_anual_sec(gaap, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Equity"])
-        assets_s, _ = _extraer_serie_anual_sec(gaap, ["Assets"])
-        debt_s, _ = _extraer_serie_anual_sec(gaap, ["LongTermDebtNoncurrent", "LongTermDebt", "DebtCurrent"])
-        cash_s, _ = _extraer_serie_anual_sec(gaap, ["CashAndCashEquivalentsAtCarryingValue", "CashAndCashEquivalents"])
-        ca_s, _ = _extraer_serie_anual_sec(gaap, ["AssetsCurrent"])
-        cl_s, _ = _extraer_serie_anual_sec(gaap, ["LiabilitiesCurrent"])
-        shares_s, _ = _extraer_serie_anual_sec(gaap, ["CommonStockSharesOutstanding", "WeightedAverageNumberOfDilutedSharesOutstanding"])
-        eps_s, _ = _extraer_serie_anual_sec(gaap, ["EarningsPerShareDiluted", "EarningsPerShareBasic"])
-
-        moneda_sec = m_rev or m_ni or m_eq or "USD"
+        gp_s = _extraer_serie_anual_sec(gaap, ["GrossProfit"])
+        ebit_s = _extraer_serie_anual_sec(gaap, ["OperatingIncomeLoss", "ProfitLossFromOperatingActivities"])
+        da_s = _extraer_serie_anual_sec(gaap, ["DepreciationDepletionAndAmortization", "DepreciationAndAmortization"])
+        ni_s = _extraer_serie_anual_sec(gaap, ["NetIncomeLoss", "ProfitLoss"])
+        ocf_s = _extraer_serie_anual_sec(gaap, ["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"])
+        capex_s = _extraer_serie_anual_sec(gaap, ["PaymentsToAcquirePropertyPlantAndEquipment", "CapitalExpenditure"])
+        div_paid_s = _extraer_serie_anual_sec(gaap, ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"])
+        eq_s = _extraer_serie_anual_sec(gaap, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Equity"])
+        assets_s = _extraer_serie_anual_sec(gaap, ["Assets"])
+        debt_s = _extraer_serie_anual_sec(gaap, ["LongTermDebtNoncurrent", "LongTermDebt", "DebtCurrent"])
+        cash_s = _extraer_serie_anual_sec(gaap, ["CashAndCashEquivalentsAtCarryingValue", "CashAndCashEquivalents"])
+        ca_s = _extraer_serie_anual_sec(gaap, ["AssetsCurrent"])
+        cl_s = _extraer_serie_anual_sec(gaap, ["LiabilitiesCurrent"])
+        shares_s = _extraer_serie_anual_sec(gaap, ["CommonStockSharesOutstanding", "WeightedAverageNumberOfDilutedSharesOutstanding"])
+        eps_s = _extraer_serie_anual_sec(gaap, ["EarningsPerShareDiluted", "EarningsPerShareBasic"])
 
         fcf_s = None
         if ocf_s is not None and capex_s is not None:
@@ -260,13 +285,14 @@ def _obtener_respaldo_sec_edgar(ticker):
 
         return {
             "empresa": meta["title"],
-            "moneda": moneda_sec,
             "rev_s": rev_s,
             "gp_s": gp_s,
             "ebit_s": ebit_s,
+            "da_s": da_s,
             "ni_s": ni_s,
             "ocf_s": ocf_s,
             "fcf_s": fcf_s,
+            "div_paid_s": div_paid_s,
             "eq_s": eq_s,
             "assets_s": assets_s,
             "debt_s": debt_s,
@@ -356,9 +382,9 @@ def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx, sesion):
     cache_fx[par] = 1.0
     return 1.0
 
-def _calcular_div_yield_fiel(accion, info, p_actual, finviz_data):
+def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     if not p_actual or p_actual <= 0:
-        return None
+        return fv_div_yield
     div_rate = info.get('dividendRate')
     if div_rate is not None and not pd.isna(div_rate) and float(div_rate) > 0:
         dy = float(div_rate) / p_actual
@@ -375,18 +401,17 @@ def _calcular_div_yield_fiel(accion, info, p_actual, finviz_data):
                     return dy
     except Exception:
         pass
-    if finviz_data and finviz_data.get("divYield") is not None:
-        return finviz_data["divYield"]
     raw_dy = info.get('dividendYield')
     if raw_dy is not None and not pd.isna(raw_dy):
         val = float(raw_dy)
         if val > 0.35:
             val = val / 100.0
-        return val if 0 <= val < 0.35 else None
-    return 0.0 if raw_dy == 0 else None
+        if 0 <= val < 0.35:
+            return val
+    return fv_div_yield
 
-@st.cache_data(ttl=21600)
-def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_finviz_sec"):
+@st.cache_data(ttl=21600, show_spinner=False)
+def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholder_yield"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -394,10 +419,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
     analisis_completo = {}
     fechas_headers = []
     cache_fx = {}
-    datos_completos_ok = 0
+    info_validos = 0
 
     sesion = _crear_sesion_yahoo()
-    yahoo_bloqueado = False
 
     retornos_spy = None
     try:
@@ -409,9 +433,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
 
     for idx_t, ticker in enumerate(lista_tickers):
         if idx_t > 0:
-            time.sleep(0.30)
+            time.sleep(0.35)
 
-        accion, info, sesion, yahoo_bloqueado = _obtener_info_resiliente(ticker, sesion, yahoo_bloqueado)
+        accion, info, sesion = _obtener_info_resiliente(ticker, sesion)
         yahoo_ok = isinstance(info, dict) and len(info) > 5
 
         try:
@@ -419,52 +443,43 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
         except Exception:
             hist = pd.DataFrame()
 
+        # Capa 2: Finviz siempre disponible para acciones internacionales / subyacentes CEDEARs
+        fv = _obtener_respaldo_finviz(ticker) if not ticker.endswith(".BA") else {}
+        if yahoo_ok or bool(fv):
+            info_validos += 1
+
         p_actual = info.get('currentPrice') or info.get('regularMarketPrice') or info.get('previousClose')
         if (not p_actual or pd.isna(p_actual)) and not hist.empty:
             p_actual = float(hist['Close'].iloc[-1])
+        if (not p_actual or pd.isna(p_actual)) and fv.get("precio"):
+            p_actual = fv["precio"]
 
         if not p_actual or pd.isna(p_actual):
             continue
 
-        # Capa 2: Finviz si Yahoo info vino bloqueado o incompleto
-        finviz_data = None
-        if not yahoo_ok or info.get('targetMeanPrice') is None or info.get('forwardPE') is None:
-            finviz_data = _obtener_respaldo_finviz(ticker)
+        trade_curr = info.get('currency') or ('ARS' if ticker.endswith('.BA') else 'USD')
+        fin_curr = info.get('financialCurrency') or ('USD' if ticker.endswith('.BA') else trade_curr)
+        fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx, sesion)
 
-        if yahoo_ok or (finviz_data and len(finviz_data) > 3):
-            datos_completos_ok += 1
+        # Estados financieros Yahoo
+        try: df_q = accion.quarterly_financials
+        except Exception: df_q = pd.DataFrame()
+        try: df_bs = accion.quarterly_balance_sheet
+        except Exception: df_bs = pd.DataFrame()
+        try: df_cf = accion.quarterly_cashflow
+        except Exception: df_cf = pd.DataFrame()
 
-        # Estados financieros Yahoo (solo consultar si no está bloqueado el crumb)
-        df_q = pd.DataFrame()
-        df_bs = pd.DataFrame()
-        df_cf = pd.DataFrame()
-        df_y = pd.DataFrame()
-        df_bs_y = pd.DataFrame()
-        df_cf_y = pd.DataFrame()
+        try: df_y = accion.financials
+        except Exception: df_y = pd.DataFrame()
+        try: df_bs_y = accion.balance_sheet
+        except Exception: df_bs_y = pd.DataFrame()
+        try: df_cf_y = accion.cashflow
+        except Exception: df_cf_y = pd.DataFrame()
 
-        if not yahoo_bloqueado:
-            try: df_q = accion.quarterly_financials
-            except Exception: pass
-            try: df_bs = accion.quarterly_balance_sheet
-            except Exception: pass
-            try: df_cf = accion.quarterly_cashflow
-            except Exception: pass
-            try: df_y = accion.financials
-            except Exception: pass
-            try: df_bs_y = accion.balance_sheet
-            except Exception: pass
-            try: df_cf_y = accion.cashflow
-            except Exception: pass
-
-        # Capa 3: SEC EDGAR si Yahoo no entregó estados financieros
+        # Capa 3: SEC EDGAR si Yahoo no devolvió balances completos
         sec_data = None
         if (df_q is None or df_q.empty) and (df_y is None or df_y.empty):
             sec_data = _obtener_respaldo_sec_edgar(ticker)
-
-        # Detección de moneda real de los estados financieros (Yahoo -> SEC -> Default)
-        trade_curr = info.get('currency') or ('ARS' if ticker.endswith('.BA') else 'USD')
-        fin_curr = info.get('financialCurrency') or (sec_data.get("moneda") if sec_data else None) or ('USD' if ticker.endswith('.BA') else trade_curr)
-        fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx, sesion)
 
         # --- SERIES TRIMESTRALES CON RESPALDO ANUAL Y SEC EDGAR ---
         rev_s_ttm = _obtener_serie_ingresos(df_q)
@@ -506,6 +521,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
         tax_ttm = float(tax_s_ttm.head(4).sum()) if tax_s_ttm is not None and len(tax_s_ttm) >= 1 else None
         pretax_ttm = float(pretax_s_ttm.head(4).sum()) if pretax_s_ttm is not None and len(pretax_s_ttm) >= 1 else None
         ebitda_ttm = float(ebitda_s_ttm.head(4).sum()) if ebitda_s_ttm is not None and len(ebitda_s_ttm) >= 1 else None
+        if ebitda_ttm is None and ebit_ttm is not None and sec_data and sec_data.get("da_s") is not None:
+            ebitda_ttm = ebit_ttm + abs(float(sec_data["da_s"].iloc[0]))
 
         ni_ttm = float(ni_s_ttm.head(4).sum()) if ni_s_ttm is not None and len(ni_s_ttm) >= 1 else None
         if ni_ttm is None:
@@ -530,6 +547,43 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
             fcf_ttm = float(fcf_y_s.iloc[0])
         elif fcf_ttm is None and sec_data and sec_data.get("fcf_s") is not None:
             fcf_ttm = float(sec_data["fcf_s"].iloc[0])
+
+        # Stock-Based Compensation (SBC) TTM -> Anual -> SEC EDGAR
+        sbc_s_ttm = _buscar_fila(df_cf, ["Stock Based Compensation", "Share Based Compensation"])
+        sbc_ttm = abs(float(sbc_s_ttm.head(4).sum())) if sbc_s_ttm is not None and len(sbc_s_ttm) >= 1 else None
+        if sbc_ttm is None:
+            sbc_y_s = _buscar_fila(df_cf_y, ["Stock Based Compensation", "Share Based Compensation"])
+            if sbc_y_s is not None and not sbc_y_s.empty:
+                sbc_ttm = abs(float(sbc_y_s.iloc[0]))
+            elif sec_data:
+                # Intentar extraer ShareBasedCompensation si existe en facts
+                sbc_ttm = 0.0
+        if sbc_ttm is None:
+            sbc_ttm = 0.0
+
+        # Recompras Netas de Acciones (Buybacks) y Dividendos Pagados en Efectivo
+        rep_s_ttm = _buscar_fila(df_cf, ["Repurchase Of Capital Stock", "Common Stock Repurchased", "Net Common Stock Issuance"])
+        buybacks_ttm = None
+        if rep_s_ttm is not None and len(rep_s_ttm) >= 1:
+            # En Yahoo cashflow, las recompras suelen venir como salida negativa
+            val_rep = float(rep_s_ttm.head(4).sum())
+            if val_rep < 0:
+                buybacks_ttm = abs(val_rep)
+        if buybacks_ttm is None:
+            rep_y_s = _buscar_fila(df_cf_y, ["Repurchase Of Capital Stock", "Common Stock Repurchased"])
+            if rep_y_s is not None and not rep_y_s.empty and float(rep_y_s.iloc[0]) < 0:
+                buybacks_ttm = abs(float(rep_y_s.iloc[0]))
+
+        div_paid_ttm = None
+        div_cf_ttm_s = _buscar_fila(df_cf, ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+        if div_cf_ttm_s is not None and len(div_cf_ttm_s) >= 1:
+            div_paid_ttm = abs(float(div_cf_ttm_s.head(4).sum()))
+        if div_paid_ttm is None:
+            div_cf_y_s = _buscar_fila(df_cf_y, ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+            if div_cf_y_s is not None and not div_cf_y_s.empty:
+                div_paid_ttm = abs(float(div_cf_y_s.iloc[0]))
+            elif sec_data and sec_data.get("div_paid_s") is not None:
+                div_paid_ttm = abs(float(sec_data["div_paid_s"].iloc[0]))
 
         # --- BALANCE TRIMESTRAL CON RESPALDO ANUAL Y SEC EDGAR ---
         bs_ref = df_bs if (df_bs is not None and not df_bs.empty) else df_bs_y
@@ -564,8 +618,6 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
             inv_capital = equity + (debt or 0.0) - cash
             if inv_capital > 0:
                 roic_val = nopat / inv_capital
-        if roic_val is None and finviz_data and finviz_data.get("roic") is not None:
-            roic_val = finviz_data["roic"]
 
         tendencia_roic = "-"
         try:
@@ -600,12 +652,14 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
         op_margin = info.get('operatingMargins')
         if op_margin is None and ebit_ttm is not None and rev_ttm and rev_ttm > 0:
             op_margin = ebit_ttm / rev_ttm
-        if op_margin is None and finviz_data and finviz_data.get("opMargin") is not None:
-            op_margin = finviz_data["opMargin"]
+        if op_margin is None:
+            op_margin = fv.get("op_margin")
 
         cash_conv = None
         if ocf_ttm is not None and ni_ttm and ni_ttm > 0:
-            cash_conv = ocf_ttm / ni_ttm
+            # Descuenta SBC para evitar inflación artificial de caja en empresas tech
+            ocf_adj = ocf_ttm - (sbc_ttm or 0.0)
+            cash_conv = ocf_adj / ni_ttm
 
         int_cov = None
         if ebit_ttm is not None and int_ttm and int_ttm > 0:
@@ -627,7 +681,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
         except Exception:
             pass
 
-        # --- CAGRs HISTÓRICOS CON RESPALDO ANUAL Y SEC EDGAR ---
+        # --- CAGRs HISTÓRICOS ---
         rev_y = _obtener_serie_ingresos(df_y)
         if rev_y is None and sec_data:
             rev_y = sec_data.get("rev_s")
@@ -653,15 +707,15 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
         eps_cagr = _calcular_cagr(eps_y)
         fcf_cagr = _calcular_cagr(fcf_cagr_serie)
 
-        # --- MÉTRICAS DE MERCADO (YAHOO -> FINVIZ -> CÁLCULO DIRECTO) ---
-        v_justo = info.get('targetMeanPrice') or (finviz_data.get("targetPrice") if finviz_data else None)
+        # --- MÉTRICAS DE VALUACIÓN Y CONSENSO (YAHOO -> FINVIZ -> CÁLCULO AUTÓNOMO) ---
+        v_justo = info.get('targetMeanPrice') or fv.get("target")
         upside = ((v_justo / p_actual) - 1) if p_actual and v_justo else None
 
-        vol_prom = info.get('averageVolume')
+        vol_prom = info.get('averageVolume') or fv.get("vol_prom")
         if not vol_prom and not hist.empty and 'Volume' in hist.columns:
             vol_prom = float(hist['Volume'].tail(20).mean())
 
-        beta_val = info.get('beta') or (finviz_data.get("beta") if finviz_data else None)
+        beta_val = info.get('beta') if info.get('beta') is not None else fv.get("beta")
         if beta_val is None and retornos_spy is not None and len(hist) > 60:
             try:
                 ret_act = hist['Close'].tail(252).pct_change().dropna()
@@ -674,9 +728,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
             except Exception:
                 pass
 
-        mcap = info.get('marketCap') or (finviz_data.get("marketCap") if finviz_data else None) or (shares * p_actual if shares and p_actual else None)
+        mcap = info.get('marketCap') or fv.get("mcap") or (shares * p_actual if shares and p_actual else None)
 
-        per_val = info.get('trailingPE') or (finviz_data.get("per") if finviz_data else None)
+        per_val = info.get('trailingPE') or fv.get("per")
         if per_val is None and ni_ttm and ni_ttm > 0 and mcap and mcap > 0:
             ni_ttm_trade = ni_ttm * fx_fin_to_trade
             per_val = mcap / ni_ttm_trade
@@ -684,103 +738,133 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
             eps_ttm_trade = eps_ttm * fx_fin_to_trade
             per_val = p_actual / eps_ttm_trade
 
-        fwd_pe = info.get('forwardPE') or (finviz_data.get("forwardPE") if finviz_data else None)
+        fwd_pe = info.get('forwardPE') or fv.get("forward_pe")
         if fwd_pe is None and info.get('forwardEps') and float(info['forwardEps']) > 0:
             fwd_pe = p_actual / float(info['forwardEps'])
+        if fwd_pe is None and per_val and per_val > 0 and eps_cagr and -0.30 < eps_cagr < 0.60:
+            fwd_pe = per_val / (1.0 + eps_cagr)
 
         peg_val = info.get('pegRatio') if info.get('pegRatio') is not None else info.get('trailingPegRatio')
-        if peg_val is None and finviz_data:
-            peg_val = finviz_data.get("pegRatio")
+        if peg_val is None:
+            peg_val = fv.get("peg")
+        if peg_val is None and per_val and per_val > 0 and eps_cagr and eps_cagr > 0.02:
+            peg_val = per_val / (eps_cagr * 100.0)
 
-        ev_ebitda = info.get('enterpriseToEbitda') or (finviz_data.get("evEbitda") if finviz_data else None)
-        consenso = info.get('recommendationMean') or (finviz_data.get("recom") if finviz_data else None)
-        payout = info.get('payoutRatio') if info.get('payoutRatio') is not None else (finviz_data.get("payoutRatio") if finviz_data else None)
-        short_int = info.get('shortPercentOfFloat') if info.get('shortPercentOfFloat') is not None else (finviz_data.get("shortInterest") if finviz_data else None)
+        ev_ebitda_val = info.get('enterpriseToEbitda') or fv.get("ev_ebitda")
+        if ev_ebitda_val is None and mcap and mcap > 0 and ebitda_ref and ebitda_ref > 0:
+            ebitda_trade = ebitda_ref * fx_fin_to_trade
+            ev_est = mcap + ((debt or 0.0) - (cash or 0.0)) * fx_fin_to_trade
+            if ev_est > 0 and ebitda_trade > 0:
+                ev_ebitda_val = ev_est / ebitda_trade
+
+        consenso_val = info.get('recommendationMean') or fv.get("recom")
 
         margen_neto = info.get('profitMargins')
         if margen_neto is None and ni_ttm is not None and rev_ttm and rev_ttm > 0:
             margen_neto = ni_ttm / rev_ttm
-        if margen_neto is None and finviz_data:
-            margen_neto = finviz_data.get("profitMargin")
+        if margen_neto is None:
+            margen_neto = fv.get("profit_margin")
 
         gross = info.get('grossProfits')
         rev = info.get('totalRevenue')
         gross_margin = (gross / rev) if (gross and rev and rev > 0) else None
         if gross_margin is None and gp_ttm is not None and rev_ttm and rev_ttm > 0:
             gross_margin = gp_ttm / rev_ttm
-        if gross_margin is None and finviz_data:
-            gross_margin = finviz_data.get("grossMargin")
+        if gross_margin is None:
+            gross_margin = fv.get("gross_margin")
 
         roe_val = info.get('returnOnEquity')
         if roe_val is None and ni_ttm is not None and equity and equity > 0:
             roe_val = ni_ttm / equity
-        if roe_val is None and finviz_data:
-            roe_val = finviz_data.get("roe")
+        if roe_val is None:
+            roe_val = fv.get("roe")
 
         roa_val = info.get('returnOnAssets')
         if roa_val is None and ni_ttm is not None and assets and assets > 0:
             roa_val = ni_ttm / assets
-        if roa_val is None and finviz_data:
-            roa_val = finviz_data.get("roa")
+        if roa_val is None:
+            roa_val = fv.get("roa")
 
         fcf_info = info.get('freeCashflow')
-        if fcf_info is not None and not pd.isna(fcf_info):
-            fcf_trade = float(fcf_info) * fx_fin_to_trade
-        elif fcf_ttm is not None:
-            fcf_trade = fcf_ttm * fx_fin_to_trade
+        if fcf_ttm is not None:
+            fcf_bruto_trade = fcf_ttm * fx_fin_to_trade
+        elif fcf_info is not None and not pd.isna(fcf_info):
+            fcf_bruto_trade = float(fcf_info) * fx_fin_to_trade
         else:
-            fcf_trade = None
+            fcf_bruto_trade = None
 
+        sbc_trade = (sbc_ttm or 0.0) * fx_fin_to_trade
+        fcf_trade = (fcf_bruto_trade - sbc_trade) if fcf_bruto_trade is not None else None
         fcf_yield = (fcf_trade / mcap) if (fcf_trade is not None and mcap and mcap > 0) else None
+        sbc_pct_rev = ((sbc_ttm / rev_ttm) if (sbc_ttm and rev_ttm and rev_ttm > 0) else 0.0)
+
+        # Shareholder Yield = (Dividendos Pagados + Recompras Netas) / Market Cap
+        buyback_yield = ((buybacks_ttm * fx_fin_to_trade) / mcap) if (buybacks_ttm and mcap and mcap > 0) else 0.0
+        div_cash_yield = ((div_paid_ttm * fx_fin_to_trade) / mcap) if (div_paid_ttm and mcap and mcap > 0) else (div_yield_fiel or 0.0)
+        shareholder_yield = round(div_cash_yield + buyback_yield, 5) if (div_cash_yield > 0 or buyback_yield > 0) else div_yield_fiel
 
         de_val = (info.get('debtToEquity') / 100) if info.get('debtToEquity') is not None else None
         if de_val is None and debt is not None and equity and equity > 0:
             de_val = debt / equity
-        if de_val is None and finviz_data:
-            de_val = finviz_data.get("debtEq")
+        if de_val is None:
+            de_val = fv.get("debt_eq")
 
         cr_val = info.get('currentRatio')
         if cr_val is None and curr_assets is not None and curr_liab and curr_liab > 0:
             cr_val = curr_assets / curr_liab
-        if cr_val is None and finviz_data:
-            cr_val = finviz_data.get("currRatio")
+        if cr_val is None:
+            cr_val = fv.get("curr_ratio")
 
         qr_val = info.get('quickRatio')
         if qr_val is None and curr_assets is not None and curr_liab and curr_liab > 0:
             qr_val = (curr_assets - inventory) / curr_liab
-        if qr_val is None and finviz_data:
-            qr_val = finviz_data.get("quickRatio")
+        if qr_val is None:
+            qr_val = fv.get("quick_ratio")
 
-        div_yield_fiel = _calcular_div_yield_fiel(accion, info, p_actual, finviz_data)
+
+        payout_val = info.get('payoutRatio') if info.get('payoutRatio') is not None else fv.get("payout")
+        if payout_val is None and ni_ttm and ni_ttm > 0:
+            div_cf_s = _buscar_fila(df_cf_y, ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+            if div_cf_s is not None and not div_cf_s.empty:
+                payout_val = abs(float(div_cf_s.iloc[0])) / ni_ttm
+            elif sec_data and sec_data.get("div_paid_s") is not None:
+                payout_val = abs(float(sec_data["div_paid_s"].iloc[0])) / ni_ttm
+
+        short_val = info.get('shortPercentOfFloat') if info.get('shortPercentOfFloat') is not None else fv.get("short_float")
 
         nombre_empresa = (
-            info.get('longName') or
-            (finviz_data.get("empresa") if finviz_data else None) or
-            (sec_data.get("empresa") if sec_data else None) or
-            ticker
+            info.get('longName')
+            or fv.get("nombre")
+            or (sec_data.get("empresa") if sec_data else None)
+            or ticker
         )
-        website = info.get('website') or (finviz_data.get("website") if finviz_data else None)
-        domain = None
-        if website and isinstance(website, str):
-            domain = website.split('//')[-1].split('/')[0].replace('www.', '')
-        logo_url = f"https://www.google.com/s2/favicons?domain={domain}&sz=128" if domain else "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
+
+        domain = DOMINIOS_CONOCIDOS.get(ticker) or fv.get("dominio")
+        if not domain:
+            website = info.get('website')
+            if website and isinstance(website, str):
+                domain = website.split('//')[-1].split('/')[0].replace('www.', '')
+        logo_url = (
+            f"https://www.google.com/s2/favicons?domain={domain}&sz=128"
+            if domain else "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
+        )
 
         datos_fundamentales.append({
             "Ticker": ticker, "Empresa": nombre_empresa,
             "Precio": p_actual, "Fair Value (Target)": v_justo, "Upside (%)": upside,
             "Beta": beta_val, "Volumen Promedio": vol_prom,
             "PER": per_val, "Forward P/E": fwd_pe,
-            "PEG Ratio": peg_val, "EV/EBITDA": ev_ebitda,
-            "Consenso (1-5)": consenso,
+            "PEG Ratio": peg_val, "EV/EBITDA": ev_ebitda_val,
+            "Consenso (1-5)": consenso_val,
             "ROIC (%)": roic_val, "Tendencia ROIC": tendencia_roic,
             "Gross Margin (%)": gross_margin, "Operating Margin (%)": op_margin, "Margen Neto (%)": margen_neto,
             "ROE (%)": roe_val, "ROA (%)": roa_val,
-            "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "Dilución Acciones (%)": dilucion_yoy,
+            "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "SBC / Ventas (%)": sbc_pct_rev, "Dilución Acciones (%)": dilucion_yoy,
             "Interest Coverage": int_cov, "Net Debt / EBITDA": net_debt_ebitda,
             "Debt/Equity": de_val, "Current Ratio": cr_val, "Quick Ratio": qr_val,
             "Revenue CAGR (%)": rev_cagr, "EPS CAGR (%)": eps_cagr, "FCF CAGR (%)": fcf_cagr,
-            "Div Yield (%)": div_yield_fiel,
-            "Payout Ratio (%)": payout, "Short Interest (%)": short_int
+            "Div Yield (%)": div_yield_fiel, "Shareholder Yield (%)": shareholder_yield,
+            "Payout Ratio (%)": payout_val, "Short Interest (%)": short_val
         })
 
         rsi_val, dist_sma, dist_ath, estado_rsi = None, None, None, "Neutral"
@@ -851,12 +935,12 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_cascada_yahoo_fi
             "logo_url": logo_url
         }
 
-    return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, datos_completos_ok
+    return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, info_validos
 
 def descargar_datos_mercado(lista_tickers):
-    """Wrapper inteligente: evita envenenar el caché si ninguna fuente entregó datos completos."""
+    """Wrapper inteligente: evita envenenar el caché si ambas fuentes tuvieron un bloqueo temporal."""
     res = _descargar_datos_cached(lista_tickers)
-    datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, datos_completos_ok = res
-    if len(lista_tickers) > 0 and datos_completos_ok == 0:
+    datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo, info_validos = res
+    if len(lista_tickers) > 0 and info_validos == 0:
         _descargar_datos_cached.clear()
     return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo

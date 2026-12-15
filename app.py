@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v19.0 - Motor Fundamental con Cobertura Explícita & Perfiles Sectoriales"
+APP_VERSION = "v19.1 - Fase 2: FCF Ajustado por SBC, Shareholder Yield & DCF Inverso"
 
 inyectar_css()
 st.markdown('''
@@ -1038,8 +1038,10 @@ else:
                         if fwd_pe is not None: n2_parts.append(f"Forward P/E: <strong>{fwd_pe:.1f}x</strong>")
                         if dcf:
                             ms = dcf["margen_seguridad"]
+                            g_imp = dcf.get("g_implicito")
                             ms_color = "#2ecca6" if ms >= 15 else "#ffd54f" if ms >= 0 else "#ff6b6b"
-                            n2_parts.append(f"DCF Base: <strong>${dcf['base']:,.2f}</strong> (<span style='color:{ms_color}; font-weight:bold;'>Margen Seg.: {ms:+.1f}%</span>)")
+                            imp_str = f" · Crec. Implícito Mercado: <strong>{g_imp:+.1f}%/año</strong>" if g_imp is not None else ""
+                            n2_parts.append(f"DCF Base (Adj. SBC): <strong>${dcf['base']:,.2f}</strong> (<span style='color:{ms_color}; font-weight:bold;'>Margen Seg.: {ms:+.1f}%</span>{imp_str})")
 
                         r_rsi = ana[ticker].get("rsi_val")
                         d_sma = ana[ticker].get("dist_sma")
