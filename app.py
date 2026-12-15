@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.18 - Botón Sync Reactivo con Spinner Integrado & Paneles Fijos"
+APP_VERSION = "v19.0 - Motor Fundamental con Cobertura Explícita & Perfiles Sectoriales"
 
 inyectar_css()
 st.markdown('''
@@ -265,6 +265,13 @@ def _sincronizar_estado_seleccion(nueva_lista, resetear_editor=True):
         st.session_state.editor_version += 1
         st.session_state.editor_base_tickers = list(limpia)
 
+def _obtener_mapa_sectores():
+    try:
+        univ, _ = obtener_universo_byma()
+        return {u["ticker"]: u["sector"] for u in univ}
+    except Exception:
+        return {}
+
 def ejecutar_sincronizacion(lista_tickers, spinner_slot=None):
     lista_limpia = []
     for t in lista_tickers:
@@ -280,7 +287,7 @@ def ejecutar_sincronizacion(lista_tickers, spinner_slot=None):
         with st.spinner(""):
             df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tuple(lista_limpia))
             if df_fun is not None:
-                df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_limpia, modo_estrategia)
+                df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_limpia, modo_estrategia, mapa_sectores=_obtener_mapa_sectores())
                 st.session_state.update({
                     "datos_cargados": True,
                     "df_total": df_total,
@@ -305,7 +312,7 @@ if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_c
             fila["Ticker"] = t
             datos_reconstruidos.append(fila)
     if datos_reconstruidos:
-        df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(datos_reconstruidos, st.session_state.tickers, modo_estrategia)
+        df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(datos_reconstruidos, st.session_state.tickers, modo_estrategia, mapa_sectores=_obtener_mapa_sectores())
         st.session_state.update({
             "df_total": df_total,
             "df_comp": df_comp,
@@ -981,7 +988,7 @@ else:
                     empresa = item["Empresa"]
                     d = item["Datos"]
                     dcf = item["DCF"]
-                    moat_info = evaluar_moat_y_riesgos_ia(ticker, empresa)
+                    moat_info = evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=f"(Sector: {item.get('Sector', 'General')})")
 
                     col_box, col_text = st.columns([1.1, 3.9])
                     with col_box:
@@ -995,6 +1002,7 @@ else:
                             f"<h2 style='margin: 4px 0; color:#ffffff; font-size: 1.6rem;'>{ticker}</h2>"
                             f"<p style='color:#2ecca6; margin:2px 0; font-size: 1.05rem;'><b>{item['ScoreTotal']} / 100 pts</b></p>"
                             f"<p style='color:#8ba1b6; margin:4px 0; font-size: 0.72rem;'>N1: {item['ScoreN1']}/40 · N2: {item['ScoreN2']}/40 · N3: {item['ScoreN3']}/20</p>"
+                            f"<p style='color:{'#2ecca6' if item.get('CoberturaPct', 100) >= 60 else '#ffd54f'}; margin:2px 0; font-size: 0.70rem; font-weight:600;'>{item.get('Sector', 'General')} · Cob: {item.get('CoberturaPct', 100)}%</p>"
                             f"<span style='display:inline-block; margin-top:6px; background-color:{moat_color}20; color:{moat_color}; padding:3px 10px; border-radius:10px; font-size:0.75rem; font-weight:600;'>Moat: {moat_label}</span>"
                             f"</div>"
                         ), unsafe_allow_html=True)
@@ -1010,12 +1018,18 @@ else:
                         fcf_y = get_val(dft, "FCF Yield (%)", ticker)
                         fwd_pe = get_val(dft, "Forward P/E", ticker)
 
+                        roe_v = get_val(dft, "ROE (%)", ticker)
+                        roa_v = get_val(dft, "ROA (%)", ticker)
                         n1_parts = []
-                        if roic is not None: n1_parts.append(f"ROIC: <strong>{roic*100:.1f}%</strong> ({d.get('Tendencia ROIC', '-')})")
-                        if op_m is not None: n1_parts.append(f"Margen Op.: <strong>{op_m*100:.1f}%</strong>")
-                        if cc is not None: n1_parts.append(f"Cash Conv.: <strong>{cc:.2f}x</strong>")
-                        if ic is not None: n1_parts.append(f"Int. Cov.: <strong>{ic:.1f}x</strong>")
-                        if nd_eb is not None: n1_parts.append(f"Deuda Neta/EBITDA: <strong>{nd_eb:.2f}x</strong>")
+                        if item.get("Sector") == "Financiero":
+                            if roe_v is not None: n1_parts.append(f"ROE: <strong>{roe_v*100:.1f}%</strong>")
+                            if roa_v is not None: n1_parts.append(f"ROA: <strong>{roa_v*100:.2f}%</strong>")
+                        else:
+                            if roic is not None: n1_parts.append(f"ROIC: <strong>{roic*100:.1f}%</strong> ({d.get('Tendencia ROIC', '-')})")
+                            if op_m is not None: n1_parts.append(f"Margen Op.: <strong>{op_m*100:.1f}%</strong>")
+                            if cc is not None: n1_parts.append(f"Cash Conv.: <strong>{cc:.2f}x</strong>")
+                            if ic is not None: n1_parts.append(f"Int. Cov.: <strong>{ic:.1f}x</strong>")
+                            if nd_eb is not None: n1_parts.append(f"Deuda Neta/EBITDA: <strong>{nd_eb:.2f}x</strong>")
 
                         n2_parts = []
                         if rev_c is not None: n2_parts.append(f"Rev CAGR: <strong>{rev_c*100:+.1f}%</strong>")
