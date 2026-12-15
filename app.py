@@ -26,33 +26,29 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.17 - Spinner en Botón Sync & Paneles Fijos en Comparativa y Valuación"
+APP_VERSION = "v18.18 - Botón Sync Reactivo con Spinner Integrado & Paneles Fijos"
 
 inyectar_css()
 st.markdown('''
 <style>
-/* Spinner superpuesto exactamente encima del icono 🔄 del botón primario Sincronizar Datos */
-div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) {
+/* Opción B: Botón azul 'Sincronizando...' con ruedita girando al lado del texto dentro del mismo botón */
+div[data-testid="stColumn"]:has(button[kind="primary"]) div[data-testid="stVerticalBlock"] {
     position: relative;
 }
-div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) div[data-testid="stSpinner"] {
+div[data-testid="stColumn"]:has(button[kind="primary"]) div[data-testid="stSpinner"] {
     position: absolute;
-    top: 50%;
-    left: calc(50% + 66px);
+    top: 19px;
+    left: calc(50% + 64px);
     transform: translate(-50%, -50%);
     z-index: 50;
     margin: 0 !important;
     padding: 0 !important;
     pointer-events: none;
-    background: #4d8bf0;
-    border-radius: 50%;
-    width: 24px;
-    height: 24px;
     display: flex;
     align-items: center;
     justify-content: center;
 }
-div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) div[data-testid="stSpinner"] > div {
+div[data-testid="stColumn"]:has(button[kind="primary"]) div[data-testid="stSpinner"] > div {
     margin: 0 !important;
     padding: 0 !important;
 }
@@ -516,11 +512,13 @@ def render_inicio_seleccion():
             _sincronizar_estado_seleccion([], resetear_editor=True)
             st.rerun()
     with c_act3:
-        st.markdown("<div class='sync-btn-marker' style='display:none;'></div>", unsafe_allow_html=True)
-        btn_sync = st.button("Sincronizar Datos 🔄", type="primary", width="stretch")
+        btn_slot = st.empty()
         spinner_placeholder = st.empty()
+        btn_sync = btn_slot.button("Sincronizar Datos 🔄", type="primary", width="stretch")
     if btn_sync:
+        btn_slot.button("Sincronizando...     ", type="primary", width="stretch", disabled=True)
         ejecutar_sincronizacion(st.session_state.tickers_seleccionados, spinner_slot=spinner_placeholder)
+        btn_slot.button("Sincronizar Datos 🔄", type="primary", width="stretch")
 
 
 # ==============================================================================
