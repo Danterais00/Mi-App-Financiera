@@ -15,7 +15,7 @@ except ImportError:
     HAS_CURL_CFFI = False
 
 try:
-    import google.generativeai as genai
+    from google import genai
     HAS_GENAI = True
 except ImportError:
     HAS_GENAI = False
@@ -559,7 +559,7 @@ def obtener_noticias_acciones(tickers):
 
 def _ejecutar_gemini_resiliente(prompt_texto):
     if not HAS_GENAI:
-        return None, "Librería google-generativeai no disponible."
+        return None, "Librería google-genai no disponible."
     api_key = None
     try:
         api_key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
@@ -569,21 +569,22 @@ def _ejecutar_gemini_resiliente(prompt_texto):
     if not api_key:
         return None, "No se detectó GEMINI_API_KEY en st.secrets."
 
-    genai.configure(api_key=api_key)
+    client = genai.Client(api_key=api_key)
     modelos_candidatos = [
-        "gemini-3.5-flash-lite",
-        "gemini-3.8-flash",
-        "gemini-4-hydrogen",
+        "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash"
     ]
     ultimo_error = ""
     for nombre_modelo in modelos_candidatos:
         try:
-            modelo = genai.GenerativeModel(nombre_modelo)
-            resp = modelo.generate_content(prompt_texto)
-            if resp and getattr(resp, "text", None):
-                return resp.text.strip(), nombre_modelo
+            resp = client.models.generate_content(
+                model=nombre_modelo,
+                contents=prompt_texto
+            )
+            txt = getattr(resp, "text", None)
+            if txt:
+                return txt.strip(), nombre_modelo
         except Exception as e:
             ultimo_error = str(e)
             continue

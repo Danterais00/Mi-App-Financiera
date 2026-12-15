@@ -6,7 +6,7 @@ import streamlit as st
 def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=""):
     """
     Evalúa cualitativamente el Economic Moat (Fuerte / Moderado / Débil),
-    Asignación de Capital y Riesgos Específicos usando cascada resiliente de modelos Gemini.
+    Asignación de Capital y Riesgos Específicos usando el SDK oficial google-genai.
     """
     api_key = None
     try:
@@ -23,12 +23,10 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=""):
         }
 
     try:
-        import google.generativeai as genai
-        genai.configure(api_key=api_key)
+        from google import genai
+        client = genai.Client(api_key=api_key)
         modelos_candidatos = [
-            "gemini-3.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-4-hydrogen",
+            "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash"
         ]
@@ -41,9 +39,11 @@ Responde ÚNICAMENTE con un objeto JSON válido con exactamente estas 4 claves (
 
         for nombre_modelo in modelos_candidatos:
             try:
-                model = genai.GenerativeModel(nombre_modelo)
-                resp = model.generate_content(prompt)
-                txt = getattr(resp, "text", "").strip()
+                resp = client.models.generate_content(
+                    model=nombre_modelo,
+                    contents=prompt
+                )
+                txt = (getattr(resp, "text", None) or "").strip()
                 if not txt:
                     continue
                 if "```json" in txt:

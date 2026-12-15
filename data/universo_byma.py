@@ -510,6 +510,39 @@ CATALOGO_BASE = [
     {"ticker": "XLV", "nombre": "Health Care Select Sector SPDR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "XLY", "nombre": "Consumer Discretionary SPDR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
     {"ticker": "XSMO", "nombre": "Invesco S&P SmallCap 600 Momentum ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "ACWI", "nombre": "iShares MSCI ACWI ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "CAR", "nombre": "Avis Budget Group (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "CIBR", "nombre": "First Trust NASDAQ Cybersecurity ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "COPX", "nombre": "Global X Copper Miners ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "CRWV", "nombre": "CoreWeave Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "ECL", "nombre": "Ecolab Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Materiales"},
+    {"ticker": "EFA", "nombre": "iShares MSCI EAFE ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "EMBJ", "nombre": "Embraer S.A. ADR (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "ESGU", "nombre": "iShares ESG Aware MSCI USA ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "EWY", "nombre": "iShares MSCI South Korea ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "GRMN", "nombre": "Garmin Ltd. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "HUT", "nombre": "Hut 8 Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "HWM", "nombre": "Howmet Aerospace (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "ICLN", "nombre": "iShares Global Clean Energy ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "IEMG", "nombre": "iShares Core MSCI Emerging Markets ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "IEUR", "nombre": "iShares Core MSCI Europe ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "IREN", "nombre": "IREN Limited (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "IVE", "nombre": "iShares S&P 500 Value ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "IVV", "nombre": "iShares Core S&P 500 ETF (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "ETFs"},
+    {"ticker": "JMIA", "nombre": "Jumia Technologies (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Cons. Discrecional"},
+    {"ticker": "KEEL", "nombre": "Keel Holdings (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "LAR", "nombre": "Lithium Argentina AG (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Materiales"},
+    {"ticker": "MP", "nombre": "MP Materials Corp. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Materiales"},
+    {"ticker": "MRSH", "nombre": "Marsh & McLennan (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
+    {"ticker": "MSTR", "nombre": "Strategy / MicroStrategy Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "MUFG", "nombre": "Mitsubishi UFJ Financial Group (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Financiero"},
+    {"ticker": "NOK", "nombre": "Nokia Oyj (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "OKLO", "nombre": "Oklo Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Utilities"},
+    {"ticker": "ORLY", "nombre": "O'Reilly Automotive (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Cons. Discrecional"},
+    {"ticker": "PCAR", "nombre": "PACCAR Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "RKLB", "nombre": "Rocket Lab USA Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Industriales"},
+    {"ticker": "SATL", "nombre": "Satellogic Inc. (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Tecnología"},
+    {"ticker": "URBN", "nombre": "Urban Outfitters (CEDEAR)", "tipo": "CEDEAR → USD", "sector": "Cons. Discrecional"},
 ]
 
 # Símbolos cuya letra D o C al final es parte legítima de su ticker base y NO una especie MEP/Cable
@@ -524,10 +557,12 @@ TICKERS_BASE_TERMINADOS_EN_D_C = {
 
 def _es_especie_duplicada_usd(sym, mapa_conocidos):
     """
-    Filtra especies duplicadas en dólares (MEP termina en D, Cable termina en C)
-    conservando intactos los tickers base reales (ej. AMD, MCD, HD, ELPC, VST, etc.).
+    Filtra especies duplicadas en dólares (MEP termina en D, Cable termina en C),
+    sufijos .D/.C y tickers locales de B3 Brasil terminados en dígito (BBAS3, ITUB3, etc.).
     """
     if not sym or len(sym) < 1:
+        return True
+    if any(ch.isdigit() for ch in sym) or sym.endswith(".D") or sym.endswith(".C"):
         return True
     if sym in mapa_conocidos or sym in TICKERS_BASE_TERMINADOS_EN_D_C:
         return False
@@ -587,23 +622,16 @@ def _autoclasificar_ticker_nuevo(ticker):
     except Exception:
         pass
 
-    # 2. Fallback a Yahoo Finance info
+    # 2. Verificación silenciosa mediante fast_info (sin llamadas a quoteSummary que generan 401/404 en log)
     try:
-        info = yf.Ticker(ticker, session=sesion).info or {}
-        nombre_yf = info.get("longName") or info.get("shortName")
-        quote_type = str(info.get("quoteType", "")).upper()
-        raw_sec_yf = info.get("sector")
-        if quote_type == "ETF":
-            sec_yf = "ETFs"
-        else:
-            sec_yf = MAPA_SECTOR_GICS.get(raw_sec_yf) if raw_sec_yf else None
-
-        if sec_yf:
+        fi = yf.Ticker(ticker, session=sesion).fast_info
+        qtype = str(getattr(fi, "quote_type", "") or "").upper()
+        if qtype == "ETF":
             return {
                 "ticker": ticker,
-                "nombre": f"{nombre_yf or ticker} (CEDEAR)",
+                "nombre": f"{ticker} ETF (CEDEAR)",
                 "tipo": "CEDEAR → USD",
-                "sector": sec_yf,
+                "sector": "ETFs",
                 "_ok": True
             }
     except Exception:
