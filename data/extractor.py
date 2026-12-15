@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart_patterns"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_decision_engine"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -916,6 +916,10 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
         soporte_usd, resistencia_usd, stop_atr_usd = None, None, None
         dist_soporte_pct, pot_resistencia_pct, rr_ratio = None, None, None
         soporte_cedear_ars, resistencia_cedear_ars = None, None
+        fib_382_usd, fib_500_usd, fib_618_usd = None, None, None
+        fib_ext_1272_usd, fib_ext_1618_usd = None, None
+        fib_estado_str = "-"
+        fib_cedear_ars = None
         patron_chartista = "Sin patrón múltiple activo"
         tipo_piso_str = "-"
         tipo_techo_str = "-"
@@ -1138,14 +1142,63 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
                 else:
                     tipo_techo_str = f"Estático Pivote (${resistencia_usd:,.2f})"
 
+                # 6b. Retrocesos (38.2%, 50.0%, 61.8%) y Extensiones (127.2%, 161.8%) de Fibonacci
+                #     sobre el impulso estructural de los últimos 12-18 meses (Swing Low -> Swing High)
+                swing_low_fib = float(lows_w.min())
+                swing_high_fib = float(highs_w.max())
+                idx_min_fib = lows_w.idxmin()
+                idx_max_fib = highs_w.idxmax()
+                rango_fib = swing_high_fib - swing_low_fib
+
+                if rango_fib > 0 and swing_high_fib > 0:
+                    fib_382_usd = round(swing_high_fib - 0.382 * rango_fib, 2)
+                    fib_500_usd = round(swing_high_fib - 0.500 * rango_fib, 2)
+                    fib_618_usd = round(swing_high_fib - 0.618 * rango_fib, 2)
+                    fib_ext_1272_usd = round(swing_high_fib + 0.272 * rango_fib, 2)
+                    fib_ext_1618_usd = round(swing_high_fib + 0.618 * rango_fib, 2)
+
+                    impulso_alcista = idx_max_fib >= idx_min_fib
+                    if impulso_alcista:
+                        if dist_ath is not None and dist_ath >= -1.5:
+                            fib_estado_str = f"Ext. 127.2%: ${fib_ext_1272_usd:,.2f} | 161.8%: ${fib_ext_1618_usd:,.2f}"
+                            patrones_detectados.insert(0, f"Extensión Fibo 127.2% (${fib_ext_1272_usd:,.2f})")
+                        elif abs(p_actual - fib_618_usd) / p_actual <= 0.03:
+                            fib_estado_str = f"Zona Dorada 61.8% (${fib_618_usd:,.2f})"
+                            patrones_detectados.insert(0, f"Retroceso Fibo 61.8% (${fib_618_usd:,.2f})")
+                        elif abs(p_actual - fib_500_usd) / p_actual <= 0.03:
+                            fib_estado_str = f"Retroceso 50.0% (${fib_500_usd:,.2f})"
+                            patrones_detectados.insert(0, f"Retroceso Fibo 50.0% (${fib_500_usd:,.2f})")
+                        elif abs(p_actual - fib_382_usd) / p_actual <= 0.03:
+                            fib_estado_str = f"Retroceso 38.2% (${fib_382_usd:,.2f})"
+                            patrones_detectados.insert(0, f"Retroceso Fibo 38.2% (${fib_382_usd:,.2f})")
+                        elif p_actual > fib_382_usd:
+                            fib_estado_str = f"Sobre 38.2% (${fib_382_usd:,.2f}) · 61.8%: ${fib_618_usd:,.2f}"
+                        elif p_actual > fib_618_usd:
+                            fib_estado_str = f"Entre 38.2% (${fib_382_usd:,.2f}) y 61.8% (${fib_618_usd:,.2f})"
+                        else:
+                            fib_estado_str = f"Debajo de 61.8% (${fib_618_usd:,.2f})"
+                    else:
+                        # Impulso bajista previo: los retrocesos actúan como resistencias de rebote
+                        if abs(p_actual - fib_618_usd) / p_actual <= 0.03:
+                            fib_estado_str = f"Techo Rebote 61.8% (${fib_618_usd:,.2f})"
+                        elif abs(p_actual - fib_382_usd) / p_actual <= 0.03:
+                            fib_estado_str = f"Techo Rebote 38.2% (${fib_382_usd:,.2f})"
+                        else:
+                            fib_estado_str = f"Rebote 38.2%: ${fib_382_usd:,.2f} | 61.8%: ${fib_618_usd:,.2f}"
+
                 patron_chartista = " | ".join(patrones_detectados[:2]) if patrones_detectados else f"ATH: ${ath:,.2f} ({dist_ath:+.1f}%)"
+
+                # Si rompe máximos históricos (ATH), usar Extensión Fibo 127.2% como objetivo técnico real
+                objetivo_tecnico_usd = resistencia_usd
+                if dist_ath is not None and dist_ath >= -1.5 and fib_ext_1272_usd and fib_ext_1272_usd > p_actual:
+                    objetivo_tecnico_usd = fib_ext_1272_usd
 
                 stop_atr_usd = round(max(0.01, soporte_usd - (1.5 * atr14)), 2)
                 dist_soporte_pct = round(((p_actual / soporte_usd) - 1.0) * 100.0, 2) if soporte_usd > 0 else None
-                pot_resistencia_pct = round(((resistencia_usd / p_actual) - 1.0) * 100.0, 2) if p_actual > 0 else None
+                pot_resistencia_pct = round(((objetivo_tecnico_usd / p_actual) - 1.0) * 100.0, 2) if p_actual > 0 else None
 
                 riesgo_usd = max(0.01, p_actual - stop_atr_usd)
-                beneficio_usd = max(0.0, resistencia_usd - p_actual)
+                beneficio_usd = max(0.0, objetivo_tecnico_usd - p_actual)
                 rr_ratio = round(beneficio_usd / riesgo_usd, 2) if riesgo_usd > 0 else None
 
                 # Traducción a pesos por CEDEAR usando ratio oficial y CCL de mercado
@@ -1153,6 +1206,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
                     ratio_c = float(cedear_info["ratio"])
                     soporte_cedear_ars = round((soporte_usd / ratio_c) * ccl_mercado_live, 2)
                     resistencia_cedear_ars = round((resistencia_usd / ratio_c) * ccl_mercado_live, 2)
+                    if fib_618_usd:
+                        fib_cedear_ars = round((fib_618_usd / ratio_c) * ccl_mercado_live, 2)
 
                 # 7. Fuerza Relativa 6M vs SPY
                 if retornos_spy is not None and len(close_s) >= 126 and len(retornos_spy) >= 120:
@@ -1161,17 +1216,22 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
                     rs_spy_6m = round((ret_6m_act - ret_6m_spy) * 100.0, 2)
 
                 # 8. Entry Score (0-100) integrando Tendencia/EMAs (30), RSI/MACD (25), DMI/ADX (20), RS SPY (15), R/R (10)
+                en_soporte_fibo = (
+                    ("Zona Dorada 61.8%" in fib_estado_str) or
+                    ("Retroceso 50.0%" in fib_estado_str)
+                )
+
                 pts_tend = 12.0
                 if sma200_val and sma50_val and ema21_val:
                     if p_actual > sma200_val and sma50_val > sma200_val:
-                        if (dist_ema21 is not None and -3.0 <= dist_ema21 <= 3.0) or (dist_sma50 is not None and -4.5 <= dist_sma50 <= 4.5):
+                        if (dist_ema21 is not None and -3.0 <= dist_ema21 <= 3.0) or (dist_sma50 is not None and -4.5 <= dist_sma50 <= 4.5) or en_soporte_fibo:
                             pts_tend = 30.0
                         else:
                             pts_tend = 23.0
                     elif p_actual > sma200_val:
-                        pts_tend = 18.0
-                    elif piso_multiple_usd and dist_soporte_pct is not None and dist_soporte_pct <= 4.0:
-                        pts_tend = 16.0
+                        pts_tend = 22.0 if en_soporte_fibo else 18.0
+                    elif (piso_multiple_usd and dist_soporte_pct is not None and dist_soporte_pct <= 4.0) or en_soporte_fibo:
+                        pts_tend = 17.0
                     else:
                         pts_tend = 6.0
 
@@ -1227,8 +1287,12 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
                 dmi_alcista = (di_plus_val is not None and di_minus_val is not None and di_plus_val > di_minus_val)
                 prima_ccl_act = cedear_info.get("prima_pct") if cedear_info else None
 
+                en_ext_1618 = (fib_ext_1618_usd is not None and p_actual >= fib_ext_1618_usd * 0.985)
+
                 if es_bajista_est or (sma200_val is not None and p_actual < sma200_val and "Bajista" in macd_estado and dmi_bajista_fuerte):
                     dictamen_tec = "🔴 SALIDA / EVITAR (Quiebre estructural y DMI bajista)"
+                elif rsi_val >= 70 and en_ext_1618:
+                    dictamen_tec = "🟠 TOMA PARCIAL (Objetivo Extensión Fibo 161.8% alcanzado)"
                 elif rsi_val >= 72 and (pot_resistencia_pct is not None and pot_resistencia_pct <= 3.0):
                     dictamen_tec = "🟠 TOMA PARCIAL / SALIDA (Sobrecompra en resistencia)"
                 elif es_alcista_est and rsi_val > 68:
@@ -1237,16 +1301,24 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
                     if prima_ccl_act is not None and prima_ccl_act >= 2.5:
                         dictamen_tec = "🟡 RUPTURA ATH USD (Esperar compresión prima CCL)"
                     else:
-                        dictamen_tec = "🟢 ENTRADA (Ruptura Máx. Histórico con volumen)"
+                        dictamen_tec = "🟢 ENTRADA (Ruptura Máx. Histórico → Obj. Fibo 127.2%)"
                 elif (es_alcista_est or piso_multiple_usd is not None) and (
                     (dist_ema21 is not None and -2.5 <= dist_ema21 <= 3.0) or
                     (dist_sma50 is not None and -4.5 <= dist_sma50 <= 3.5) or
-                    (dist_soporte_pct is not None and dist_soporte_pct <= 5.5)
+                    (dist_soporte_pct is not None and dist_soporte_pct <= 5.5) or
+                    en_soporte_fibo
                 ) and not dmi_bajista_fuerte:
                     if prima_ccl_act is not None and prima_ccl_act >= 2.5:
                         dictamen_tec = "🟡 BUEN PISO USD (Prima CCL elevada > 2.5%)"
                     else:
-                        soporte_tag = "Doble/Triple Piso" if piso_multiple_usd else "Piso Dinámico EMA21/SMA50"
+                        if "Zona Dorada 61.8%" in fib_estado_str:
+                            soporte_tag = "Zona Dorada Fibo 61.8%"
+                        elif "Retroceso 50.0%" in fib_estado_str:
+                            soporte_tag = "Retroceso Fibo 50.0%"
+                        elif piso_multiple_usd:
+                            soporte_tag = "Doble/Triple Piso"
+                        else:
+                            soporte_tag = "Piso Dinámico EMA21/SMA50"
                         dictamen_tec = f"🟢 ENTRADA (Acumulación en {soporte_tag})"
                 elif es_alcista_est:
                     dictamen_tec = "🟡 MANTENER (Tendencia sana, esperar retroceso)"
@@ -1285,6 +1357,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
             "DMI / ADX (14d)": dmi_estado,
             "Volumen Rel. (RVOL)": f"{rvol_val:.2f}x" if rvol_val is not None else "-",
             "Patrón / Nivel Clave": patron_chartista,
+            "Fibonacci (Retroceso / Ext.)": f"{fib_estado_str} (61.8% CEDEAR: ${fib_cedear_ars:,.0f})" if (fib_estado_str != "-" and fib_cedear_ars) else fib_estado_str,
             "Soporte USD (CEDEAR ARS)": f"${soporte_usd:,.2f} (${soporte_cedear_ars:,.0f})" if (soporte_usd and soporte_cedear_ars) else (f"${soporte_usd:,.2f}" if soporte_usd else "-"),
             "Resistencia USD (CEDEAR ARS)": f"${resistencia_usd:,.2f} (${resistencia_cedear_ars:,.0f})" if (resistencia_usd and resistencia_cedear_ars) else (f"${resistencia_usd:,.2f}" if resistencia_usd else "-"),
             "Stop ATR / Riesgo-Benef.": f"${stop_atr_usd:,.2f} (1:{rr_ratio:.2f})" if (stop_atr_usd and rr_ratio is not None) else "-",
@@ -1339,6 +1412,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart
             "tipo_piso_str": tipo_piso_str, "tipo_techo_str": tipo_techo_str,
             "soporte_usd": soporte_usd, "resistencia_usd": resistencia_usd, "stop_atr_usd": stop_atr_usd,
             "soporte_cedear_ars": soporte_cedear_ars, "resistencia_cedear_ars": resistencia_cedear_ars,
+            "fib_382_usd": fib_382_usd, "fib_500_usd": fib_500_usd, "fib_618_usd": fib_618_usd,
+            "fib_ext_1272_usd": fib_ext_1272_usd, "fib_ext_1618_usd": fib_ext_1618_usd,
+            "fib_estado_str": fib_estado_str,
             "rr_ratio": rr_ratio, "dictamen_tec": dictamen_tec,
             "entry_score": entry_score, "entry_label": entry_label,
             "chart_records": chart_records,
