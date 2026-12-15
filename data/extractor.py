@@ -365,6 +365,14 @@ def _calcular_cagr(serie_anual):
         return (v_final / v_inicial) ** (1.0 / n_periodos) - 1.0
     return None
 
+def _sumar_ttm_estricto(serie_q):
+    if serie_q is None or len(serie_q) < 4:
+        return None
+    s4 = serie_q.head(4).dropna()
+    if len(s4) < 4:
+        return None
+    return float(s4.sum())
+
 def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx, sesion):
     if not moneda_origen or not moneda_destino or moneda_origen == moneda_destino:
         return 1.0
@@ -380,8 +388,8 @@ def _obtener_fx_rate(moneda_origen, moneda_destino, cache_fx, sesion):
                 return rate
     except Exception:
         pass
-    cache_fx[par] = 1.0
-    return 1.0
+    cache_fx[par] = None
+    return None
 
 def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     if not p_actual or p_actual <= 0:
@@ -412,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liquidez"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v19_3_ttm_strict_entry_score_roic_wacc"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -462,6 +470,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
         trade_curr = info.get('currency') or ('ARS' if ticker.endswith('.BA') else 'USD')
         fin_curr = info.get('financialCurrency') or ('USD' if ticker.endswith('.BA') else trade_curr)
         fx_fin_to_trade = _obtener_fx_rate(fin_curr, trade_curr, cache_fx, sesion)
+        if fx_fin_to_trade is None:
+            # Evita mezclar monedas distintas sin tipo de cambio validado
+            continue
 
         # Estados financieros Yahoo
         try: df_q = accion.quarterly_financials
@@ -499,7 +510,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
         ocf_y_s = _obtener_serie_ocf(df_cf_y)
         fcf_y_s = _obtener_serie_fcf(df_cf_y)
 
-        rev_ttm = float(rev_s_ttm.head(4).sum()) if rev_s_ttm is not None and len(rev_s_ttm) >= 1 else None
+        rev_ttm = _sumar_ttm_estricto(rev_s_ttm)
         if rev_ttm is None:
             rev_y_tmp = _obtener_serie_ingresos(df_y)
             if rev_y_tmp is not None and not rev_y_tmp.empty:
@@ -507,11 +518,15 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             elif sec_data and sec_data.get("rev_s") is not None:
                 rev_ttm = float(sec_data["rev_s"].iloc[0])
 
-        gp_ttm = float(gp_s_ttm.head(4).sum()) if gp_s_ttm is not None and len(gp_s_ttm) >= 1 else None
-        if gp_ttm is None and sec_data and sec_data.get("gp_s") is not None:
-            gp_ttm = float(sec_data["gp_s"].iloc[0])
+        gp_ttm = _sumar_ttm_estricto(gp_s_ttm)
+        if gp_ttm is None:
+            gp_y_tmp = _buscar_fila(df_y, ["Gross Profit"])
+            if gp_y_tmp is not None and not gp_y_tmp.empty:
+                gp_ttm = float(gp_y_tmp.iloc[0])
+            elif sec_data and sec_data.get("gp_s") is not None:
+                gp_ttm = float(sec_data["gp_s"].iloc[0])
 
-        ebit_ttm = float(ebit_s_ttm.head(4).sum()) if ebit_s_ttm is not None and len(ebit_s_ttm) >= 1 else None
+        ebit_ttm = _sumar_ttm_estricto(ebit_s_ttm)
         if ebit_ttm is None:
             ebit_y_tmp = _buscar_fila(df_y, ["Operating Income", "EBIT"])
             if ebit_y_tmp is not None and not ebit_y_tmp.empty:
@@ -519,14 +534,24 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             elif sec_data and sec_data.get("ebit_s") is not None:
                 ebit_ttm = float(sec_data["ebit_s"].iloc[0])
 
-        int_ttm = abs(float(int_s_ttm.head(4).sum())) if int_s_ttm is not None and len(int_s_ttm) >= 1 else None
-        tax_ttm = float(tax_s_ttm.head(4).sum()) if tax_s_ttm is not None and len(tax_s_ttm) >= 1 else None
-        pretax_ttm = float(pretax_s_ttm.head(4).sum()) if pretax_s_ttm is not None and len(pretax_s_ttm) >= 1 else None
-        ebitda_ttm = float(ebitda_s_ttm.head(4).sum()) if ebitda_s_ttm is not None and len(ebitda_s_ttm) >= 1 else None
-        if ebitda_ttm is None and ebit_ttm is not None and sec_data and sec_data.get("da_s") is not None:
-            ebitda_ttm = ebit_ttm + abs(float(sec_data["da_s"].iloc[0]))
+        int_raw = _sumar_ttm_estricto(int_s_ttm)
+        if int_raw is None:
+            int_y_tmp = _buscar_fila(df_y, ["Interest Expense", "Interest Expense Non Operating"])
+            if int_y_tmp is not None and not int_y_tmp.empty:
+                int_raw = float(int_y_tmp.iloc[0])
+        int_ttm = abs(int_raw) if int_raw is not None else None
 
-        ni_ttm = float(ni_s_ttm.head(4).sum()) if ni_s_ttm is not None and len(ni_s_ttm) >= 1 else None
+        tax_ttm = _sumar_ttm_estricto(tax_s_ttm)
+        pretax_ttm = _sumar_ttm_estricto(pretax_s_ttm)
+        ebitda_ttm = _sumar_ttm_estricto(ebitda_s_ttm)
+        if ebitda_ttm is None:
+            ebitda_y_tmp = _buscar_fila(df_y, ["EBITDA", "Normalized EBITDA"])
+            if ebitda_y_tmp is not None and not ebitda_y_tmp.empty:
+                ebitda_ttm = float(ebitda_y_tmp.iloc[0])
+            elif ebit_ttm is not None and sec_data and sec_data.get("da_s") is not None:
+                ebitda_ttm = ebit_ttm + abs(float(sec_data["da_s"].iloc[0]))
+
+        ni_ttm = _sumar_ttm_estricto(ni_s_ttm)
         if ni_ttm is None:
             ni_y_tmp = _buscar_fila(df_y, ["Net Income", "Net Income Common Stockholders"])
             if ni_y_tmp is not None and not ni_y_tmp.empty:
@@ -534,25 +559,26 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             elif sec_data and sec_data.get("ni_s") is not None:
                 ni_ttm = float(sec_data["ni_s"].iloc[0])
 
-        eps_ttm = float(eps_s_ttm.head(4).sum()) if eps_s_ttm is not None and len(eps_s_ttm) >= 4 else None
+        eps_ttm = _sumar_ttm_estricto(eps_s_ttm)
         if eps_ttm is None and sec_data and sec_data.get("eps_s") is not None:
             eps_ttm = float(sec_data["eps_s"].iloc[0])
 
-        ocf_ttm = float(ocf_s_ttm.head(4).sum()) if ocf_s_ttm is not None and len(ocf_s_ttm) >= 1 else None
+        ocf_ttm = _sumar_ttm_estricto(ocf_s_ttm)
         if ocf_ttm is None and ocf_y_s is not None and not ocf_y_s.empty:
             ocf_ttm = float(ocf_y_s.iloc[0])
         elif ocf_ttm is None and sec_data and sec_data.get("ocf_s") is not None:
             ocf_ttm = float(sec_data["ocf_s"].iloc[0])
 
-        fcf_ttm = float(fcf_s_ttm.head(4).sum()) if fcf_s_ttm is not None and len(fcf_s_ttm) >= 1 else None
+        fcf_ttm = _sumar_ttm_estricto(fcf_s_ttm)
         if fcf_ttm is None and fcf_y_s is not None and not fcf_y_s.empty:
             fcf_ttm = float(fcf_y_s.iloc[0])
         elif fcf_ttm is None and sec_data and sec_data.get("fcf_s") is not None:
             fcf_ttm = float(sec_data["fcf_s"].iloc[0])
 
-        # Stock-Based Compensation (SBC) TTM -> Anual -> SEC EDGAR
+        # Stock-Based Compensation (SBC) TTM estricto -> Anual -> SEC EDGAR
         sbc_s_ttm = _buscar_fila(df_cf, ["Stock Based Compensation", "Share Based Compensation"])
-        sbc_ttm = abs(float(sbc_s_ttm.head(4).sum())) if sbc_s_ttm is not None and len(sbc_s_ttm) >= 1 else None
+        sbc_raw = _sumar_ttm_estricto(sbc_s_ttm)
+        sbc_ttm = abs(sbc_raw) if sbc_raw is not None else None
         if sbc_ttm is None:
             sbc_y_s = _buscar_fila(df_cf_y, ["Stock Based Compensation", "Share Based Compensation"])
             if sbc_y_s is not None and not sbc_y_s.empty:
@@ -798,7 +824,12 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
         sbc_trade = (sbc_ttm or 0.0) * fx_fin_to_trade
         fcf_trade = (fcf_bruto_trade - sbc_trade) if fcf_bruto_trade is not None else None
         fcf_yield = (fcf_trade / mcap) if (fcf_trade is not None and mcap and mcap > 0) else None
+        fcf_adj_fin = (fcf_trade / fx_fin_to_trade) if (fcf_trade is not None and fx_fin_to_trade > 0) else None
+        fcf_margin = (fcf_adj_fin / rev_ttm) if (fcf_adj_fin is not None and rev_ttm and rev_ttm > 0) else None
         sbc_pct_rev = ((sbc_ttm / rev_ttm) if (sbc_ttm and rev_ttm and rev_ttm > 0) else 0.0)
+        beta_eff = beta_val if (beta_val is not None and 0.4 <= beta_val <= 2.2) else 1.0
+        wacc_est = 0.043 + beta_eff * 0.052
+        roic_wacc_spread = (roic_val - wacc_est) if roic_val is not None else None
 
         # Shareholder Yield = (Dividendos Pagados + Recompras Netas) / Market Cap
         buyback_yield = ((buybacks_ttm * fx_fin_to_trade) / mcap) if (buybacks_ttm and mcap and mcap > 0) else 0.0
@@ -859,8 +890,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             "PER": per_val, "Forward P/E": fwd_pe,
             "PEG Ratio": peg_val, "EV/EBITDA": ev_ebitda_val,
             "Consenso (1-5)": consenso_val,
-            "ROIC (%)": roic_val, "Tendencia ROIC": tendencia_roic,
-            "Gross Margin (%)": gross_margin, "Operating Margin (%)": op_margin, "Margen Neto (%)": margen_neto,
+            "ROIC (%)": roic_val, "ROIC - WACC Spread": roic_wacc_spread, "Tendencia ROIC": tendencia_roic,
+            "Gross Margin (%)": gross_margin, "Operating Margin (%)": op_margin, "Margen Neto (%)": margen_neto, "FCF Margin (%)": fcf_margin,
             "ROE (%)": roe_val, "ROA (%)": roa_val,
             "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "SBC / Ventas (%)": sbc_pct_rev, "Dilución Acciones (%)": dilucion_yoy,
             "Interest Coverage": int_cov, "Net Debt / EBITDA": net_debt_ebitda,
@@ -875,14 +906,20 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             "Liquidez BYMA (M ARS)": (cedear_info["volumen_ars_m"] if cedear_info else None),
         })
 
-        rsi_val, dist_sma, dist_ath, estado_rsi = None, None, None, "Neutral"
+        rsi_val, dist_sma, dist_sma50, dist_ath, rs_spy_6m, estado_rsi = None, None, None, None, None, "Neutral"
+        entry_score = 50
+        entry_label = "Neutral (Esperar confirmación)"
         try:
             if len(hist) >= 14:
-                close_s = hist['Close']
+                close_s = hist['Close'].dropna()
                 ath = close_s.max()
                 dist_ath = ((p_actual / ath) - 1) * 100 if ath else None
-                if len(hist) >= 200:
-                    dist_sma = ((p_actual / close_s.rolling(window=200).mean().iloc[-1]) - 1) * 100
+                sma50_val = float(close_s.rolling(window=50).mean().iloc[-1]) if len(close_s) >= 50 else None
+                sma200_val = float(close_s.rolling(window=200).mean().iloc[-1]) if len(close_s) >= 200 else None
+                if sma50_val and sma50_val > 0:
+                    dist_sma50 = ((p_actual / sma50_val) - 1) * 100
+                if sma200_val and sma200_val > 0:
+                    dist_sma = ((p_actual / sma200_val) - 1) * 100
                 
                 delta = close_s.diff()
                 gain = delta.where(delta > 0, 0).ewm(alpha=1/14, adjust=False).mean()
@@ -894,10 +931,81 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
                 
                 if rsi_val < 30: estado_rsi = "Oportunidad (Sobreventa)"
                 elif rsi_val > 70: estado_rsi = "Eufórico (Sobrecompra)"
+
+                if retornos_spy is not None and len(close_s) >= 126 and len(retornos_spy) >= 120:
+                    ret_6m_act = (float(close_s.iloc[-1]) / float(close_s.iloc[-126])) - 1.0
+                    ret_6m_spy = float((1.0 + retornos_spy.tail(126)).prod() - 1.0)
+                    rs_spy_6m = round((ret_6m_act - ret_6m_spy) * 100.0, 2)
+
+                # Cálculo de Entry Score (0-100): Tendencia (35) + Momentum RSI (30) + Fuerza Relativa SPY (20) + Descuento ATH (15)
+                pts_tend = 15.0
+                if sma200_val and sma50_val:
+                    if p_actual > sma200_val and sma50_val > sma200_val:
+                        # Pullback saludable cerca de SMA50 en tendencia alcista
+                        if dist_sma50 is not None and -4.0 <= dist_sma50 <= 4.0:
+                            pts_tend = 35.0
+                        else:
+                            pts_tend = 27.0
+                    elif p_actual > sma200_val:
+                        pts_tend = 22.0
+                    elif dist_sma is not None and -12.0 <= dist_sma <= 0.0:
+                        pts_tend = 18.0
+                    else:
+                        pts_tend = 8.0
+
+                pts_mom = 15.0
+                if rsi_val is not None:
+                    if 30.0 <= rsi_val <= 48.0:
+                        pts_mom = 30.0
+                    elif rsi_val < 30.0:
+                        pts_mom = 26.0
+                    elif 48.0 < rsi_val <= 62.0:
+                        pts_mom = 20.0
+                    elif 62.0 < rsi_val <= 70.0:
+                        pts_mom = 12.0
+                    else:
+                        pts_mom = 4.0
+
+                pts_rs = 10.0
+                if rs_spy_6m is not None:
+                    if rs_spy_6m >= 10.0: pts_rs = 20.0
+                    elif rs_spy_6m >= 0.0: pts_rs = 15.0
+                    elif rs_spy_6m >= -10.0: pts_rs = 8.0
+                    else: pts_rs = 3.0
+
+                pts_ath = 7.0
+                if dist_ath is not None:
+                    if -25.0 <= dist_ath <= -8.0:
+                        pts_ath = 15.0
+                    elif -8.0 < dist_ath <= 0.0:
+                        pts_ath = 10.0
+                    elif -40.0 <= dist_ath < -25.0:
+                        pts_ath = 11.0
+                    else:
+                        pts_ath = 5.0
+
+                entry_score = int(round(min(100.0, max(0.0, pts_tend + pts_mom + pts_rs + pts_ath))))
+                if entry_score >= 78:
+                    entry_label = "Favorable (Buen punto técnico)"
+                elif entry_score >= 62:
+                    entry_label = "Interesante (Zona razonable)"
+                elif entry_score >= 45:
+                    entry_label = "Neutral (Esperar confirmación)"
+                else:
+                    entry_label = "Desfavorable (Extendido / Débil)"
         except Exception:
             pass
         
-        datos_tecnicos.append({"Ticker": ticker, "Dist. Máx Histórico": dist_ath, "RSI (14d)": rsi_val, "Estado RSI": estado_rsi, "Dist. Media 200d": dist_sma})
+        datos_tecnicos.append({
+            "Ticker": ticker,
+            "Dist. Máx Histórico": dist_ath,
+            "RSI (14d)": rsi_val,
+            "Estado RSI": estado_rsi,
+            "Dist. Media 50d": dist_sma50,
+            "Dist. Media 200d": dist_sma,
+            "Fuerza Rel. 6M vs SPY": rs_spy_6m,
+            "Entry Score (0-100)": entry_score
+        })
 
         icon_r, icon_e = '●', '●'
         try:
@@ -940,6 +1048,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liq
             "nombre": nombre_empresa, "rev_t": icon_r, "eps_t": icon_e,
             "net_margin": margen_neto if margen_neto is not None else -1, "upside_val": upside,
             "beta_val": beta_val if beta_val is not None else 99, "rsi_val": rsi_val, "dist_sma": dist_sma,
+            "dist_sma50": dist_sma50, "rs_spy_6m": rs_spy_6m,
+            "entry_score": entry_score, "entry_label": entry_label,
             "logo_url": logo_url
         }
 

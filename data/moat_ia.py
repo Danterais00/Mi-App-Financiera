@@ -3,10 +3,10 @@ import json
 import streamlit as st
 
 @st.cache_data(ttl=43200, show_spinner=False)
-def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=""):
+def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=""):
     """
     Evalúa cualitativamente el Economic Moat (Fuerte / Moderado / Débil),
-    Asignación de Capital y Riesgos Específicos usando el SDK oficial google-genai.
+    Asignación de Capital y Riesgos Específicos anclado en métricas financieras reales.
     """
     api_key = None
     try:
@@ -30,12 +30,14 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=""):
             "gemini-2.5-flash-lite",
             "gemini-2.0-flash"
         ]
-        prompt = f"""Actúa como analista institucional senior de renta variable. Evalúa la empresa {empresa} (Ticker: {ticker}) {sector_info}.
+        evidencia_txt = f"\nEvidencia financiera auditada: {metricas_resumen}" if metricas_resumen else ""
+        prompt = f"""Actúa como analista institucional senior de renta variable. Evalúa la empresa {empresa} (Ticker: {ticker}) {sector_info}.{evidencia_txt}
+Sustenta tu análisis en la evidencia financiera provista (no inventes cifras).
 Responde ÚNICAMENTE con un objeto JSON válido con exactamente estas 4 claves (en español, conciso y directo, máximo 25 palabras por campo):
 - "moat": "Fuerte", "Moderado" o "Débil"
-- "ventaja": fuente principal de ventaja competitiva (costos de cambio, efecto red, escala, marca o intangibles)
-- "capital_allocation": calidad histórica de asignación de capital de la directiva
-- "riesgos": 2 riesgos estructurales específicos (disrupción, regulación, concentración o ciclo)"""
+- "ventaja": fuente principal de ventaja competitiva respaldada por sus márgenes/ROIC
+- "capital_allocation": calidad de asignación de capital según su ROIC, dilución/recompras y deuda
+- "riesgos": 2 riesgos estructurales específicos del negocio y su sector"""
 
         for nombre_modelo in modelos_candidatos:
             try:
