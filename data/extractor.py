@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_5_readable_technical_table_adx_labels"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_colors_thickness"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -939,7 +939,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_5_readable_techn
                 ath = float(close_s.max())
                 dist_ath = ((p_actual / ath) - 1.0) * 100.0 if ath > 0 else None
 
-                # EMAs y SMAs (EMA 21 impulso dinámico + SMA 50 intermedia + SMA 200 estructural)
+                # EMAs y SMAs (EMA 9 corto plazo + EMA 21 impulso dinámico + SMA 50 intermedia + SMA 200 estructural)
+                ema9_s = close_s.ewm(span=9, adjust=False).mean()
                 ema21_s = close_s.ewm(span=21, adjust=False).mean()
                 sma50_s = close_s.rolling(window=50).mean()
                 sma200_s = close_s.rolling(window=200).mean()
@@ -1333,6 +1334,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_5_readable_techn
                 df_chart_src = pd.DataFrame({
                     "Fecha": close_s.index,
                     "Precio": close_s.values,
+                    "EMA9": ema9_s.values,
                     "EMA21": ema21_s.values,
                     "SMA50": sma50_s.values,
                     "SMA200": sma200_s.values,
@@ -1342,6 +1344,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_5_readable_techn
                     chart_records.append({
                         "Fecha": r_c["Fecha"].strftime("%Y-%m-%d") if hasattr(r_c["Fecha"], "strftime") else str(r_c["Fecha"])[:10],
                         "Precio": round(float(r_c["Precio"]), 2),
+                        "EMA9": round(float(r_c["EMA9"]), 2) if pd.notna(r_c["EMA9"]) else None,
                         "EMA21": round(float(r_c["EMA21"]), 2) if pd.notna(r_c["EMA21"]) else None,
                         "SMA50": round(float(r_c["SMA50"]), 2) if pd.notna(r_c["SMA50"]) else None,
                         "SMA200": round(float(r_c["SMA200"]), 2) if pd.notna(r_c["SMA200"]) else None,
