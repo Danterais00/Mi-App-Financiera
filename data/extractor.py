@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v19_4_ttm_strict_entry_score_roic_wacc_fix"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_1_dmi_emas_chart_patterns"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -907,85 +907,310 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_4_ttm_strict_ent
             "Liquidez BYMA (M ARS)": (cedear_info["volumen_ars_m"] if cedear_info else None),
         })
 
-        rsi_val, dist_sma, dist_sma50, dist_ath, rs_spy_6m, estado_rsi = None, None, None, None, None, "Neutral"
+        rsi_val, dist_sma, dist_sma50, dist_ema21, dist_ath, rs_spy_6m, estado_rsi = None, None, None, None, None, None, "Neutral"
+        tend_semanal = "Sin datos semanales"
+        macd_estado = "-"
+        dmi_estado = "-"
+        adx_val, di_plus_val, di_minus_val = None, None, None
+        rvol_val = None
+        soporte_usd, resistencia_usd, stop_atr_usd = None, None, None
+        dist_soporte_pct, pot_resistencia_pct, rr_ratio = None, None, None
+        soporte_cedear_ars, resistencia_cedear_ars = None, None
+        patron_chartista = "Sin patrón múltiple activo"
+        tipo_piso_str = "-"
+        tipo_techo_str = "-"
+        dictamen_tec = "🟡 MANTENER / OBSERVACIÓN"
         entry_score = 50
         entry_label = "Neutral (Esperar confirmación)"
+        chart_records = []
+
         try:
             if len(hist) >= 14:
-                close_s = hist['Close'].dropna()
-                ath = close_s.max()
-                dist_ath = ((p_actual / ath) - 1) * 100 if ath else None
-                sma50_val = float(close_s.rolling(window=50).mean().iloc[-1]) if len(close_s) >= 50 else None
-                sma200_val = float(close_s.rolling(window=200).mean().iloc[-1]) if len(close_s) >= 200 else None
+                df_h = hist[['Open', 'High', 'Low', 'Close', 'Volume']].dropna(subset=['Close']).copy()
+                close_s = df_h['Close']
+                high_s = df_h['High'] if 'High' in df_h.columns else close_s
+                low_s = df_h['Low'] if 'Low' in df_h.columns else close_s
+                vol_s = df_h['Volume'] if 'Volume' in df_h.columns else pd.Series(dtype=float)
+
+                ath = float(close_s.max())
+                dist_ath = ((p_actual / ath) - 1.0) * 100.0 if ath > 0 else None
+
+                # EMAs y SMAs (EMA 21 impulso dinámico + SMA 50 intermedia + SMA 200 estructural)
+                ema21_s = close_s.ewm(span=21, adjust=False).mean()
+                sma50_s = close_s.rolling(window=50).mean()
+                sma200_s = close_s.rolling(window=200).mean()
+
+                ema21_val = float(ema21_s.iloc[-1]) if len(close_s) >= 21 and pd.notna(ema21_s.iloc[-1]) else None
+                ema21_prev5 = float(ema21_s.iloc[-6]) if len(close_s) >= 26 and pd.notna(ema21_s.iloc[-6]) else None
+                sma50_val = float(sma50_s.iloc[-1]) if len(close_s) >= 50 and pd.notna(sma50_s.iloc[-1]) else None
+                sma50_prev10 = float(sma50_s.iloc[-11]) if len(close_s) >= 60 and pd.notna(sma50_s.iloc[-11]) else None
+                sma200_val = float(sma200_s.iloc[-1]) if len(close_s) >= 200 and pd.notna(sma200_s.iloc[-1]) else None
+
+                if ema21_val and ema21_val > 0:
+                    dist_ema21 = ((p_actual / ema21_val) - 1.0) * 100.0
                 if sma50_val and sma50_val > 0:
-                    dist_sma50 = ((p_actual / sma50_val) - 1) * 100
+                    dist_sma50 = ((p_actual / sma50_val) - 1.0) * 100.0
                 if sma200_val and sma200_val > 0:
-                    dist_sma = ((p_actual / sma200_val) - 1) * 100
-                
+                    dist_sma = ((p_actual / sma200_val) - 1.0) * 100.0
+
+                # 1. Visión Semanal (Método Weinstein: EMA 10W + SMA 30W + Pendiente)
+                try:
+                    close_w = close_s.resample('W-FRI').last().dropna()
+                    if len(close_w) >= 34:
+                        sma30w_s = close_w.rolling(window=30).mean()
+                        sma30w_act = float(sma30w_s.iloc[-1])
+                        sma30w_prev = float(sma30w_s.iloc[-5])
+                        pendiente_w = (sma30w_act / sma30w_prev) - 1.0 if sma30w_prev > 0 else 0.0
+                        if p_actual > sma30w_act and pendiente_w > 0.003:
+                            tend_semanal = "Etapa 2: Alcista ▲"
+                        elif p_actual < sma30w_act and pendiente_w < -0.003:
+                            tend_semanal = "Etapa 4: Bajista ▼"
+                        else:
+                            tend_semanal = "Etapa 1/3: Lateral ●"
+                except Exception:
+                    pass
+
+                # 2. RSI (14d) Serie completa (Wilder)
                 delta = close_s.diff()
-                gain = delta.where(delta > 0, 0).ewm(alpha=1/14, adjust=False).mean()
-                loss = (-delta.where(delta < 0, 0)).ewm(alpha=1/14, adjust=False).mean()
-                if loss.iloc[-1] != 0:
-                    rsi_val = 100 - (100 / (1 + (gain.iloc[-1] / loss.iloc[-1])))
-                else:
-                    rsi_val = 100 if gain.iloc[-1] > 0 else 50
-                
+                gain = delta.where(delta > 0, 0.0).ewm(alpha=1/14, adjust=False).mean()
+                loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1/14, adjust=False).mean()
+                rs_series = gain / loss.replace(0, np.nan)
+                rsi_series = 100.0 - (100.0 / (1.0 + rs_series))
+                rsi_series = rsi_series.fillna(100.0)
+                rsi_val = float(rsi_series.iloc[-1])
+
                 if rsi_val < 30: estado_rsi = "Oportunidad (Sobreventa)"
                 elif rsi_val > 70: estado_rsi = "Eufórico (Sobrecompra)"
 
+                # 3. MACD (12, 26, 9)
+                ema12 = close_s.ewm(span=12, adjust=False).mean()
+                ema26 = close_s.ewm(span=26, adjust=False).mean()
+                macd_line = ema12 - ema26
+                signal_line = macd_line.ewm(span=9, adjust=False).mean()
+                macd_hist = float(macd_line.iloc[-1] - signal_line.iloc[-1])
+                if float(macd_line.iloc[-1]) > float(signal_line.iloc[-1]):
+                    macd_estado = "Alcista ▲" if macd_hist > 0 else "Alcista"
+                else:
+                    macd_estado = "Bajista ▼"
+
+                # 4. ATR (14d) + DMI / ADX (14d) (Wilder)
+                tr1 = high_s - low_s
+                tr2 = (high_s - close_s.shift(1)).abs()
+                tr3 = (low_s - close_s.shift(1)).abs()
+                tr_s = pd.concat([tr1, tr2, tr3], axis=1).max(axis=1)
+                atr14_s = tr_s.ewm(alpha=1/14, adjust=False).mean()
+                atr14 = float(atr14_s.iloc[-1]) if len(tr_s) >= 14 else (p_actual * 0.03)
+
+                if len(df_h) >= 28:
+                    up_move = high_s.diff()
+                    down_move = -low_s.diff()
+                    plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+                    minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+                    atr_safe = atr14_s.replace(0, np.nan)
+                    plus_di_s = 100.0 * (plus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_safe)
+                    minus_di_s = 100.0 * (minus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_safe)
+                    dx_s = 100.0 * ((plus_di_s - minus_di_s).abs() / (plus_di_s + minus_di_s).replace(0, np.nan))
+                    adx_s = dx_s.ewm(alpha=1/14, adjust=False).mean()
+
+                    if pd.notna(adx_s.iloc[-1]) and pd.notna(plus_di_s.iloc[-1]) and pd.notna(minus_di_s.iloc[-1]):
+                        adx_val = round(float(adx_s.iloc[-1]), 1)
+                        di_plus_val = round(float(plus_di_s.iloc[-1]), 1)
+                        di_minus_val = round(float(minus_di_s.iloc[-1]), 1)
+                        if adx_val >= 25.0:
+                            dmi_estado = f"Alcista Fuerte (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Bajista Fuerte (ADX {adx_val:.0f})"
+                        elif adx_val >= 20.0:
+                            dmi_estado = f"Alcista Moderado (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Bajista Moderado (ADX {adx_val:.0f})"
+                        else:
+                            dmi_estado = f"Lateral / Sin Fuerza (ADX {adx_val:.0f})"
+
+                # 5. Volumen Relativo (RVOL 20d)
+                if not vol_s.empty and len(vol_s) >= 20:
+                    vol_prom20 = float(vol_s.tail(20).mean())
+                    if vol_prom20 > 0:
+                        rvol_val = round(float(vol_s.iloc[-1]) / vol_prom20, 2)
+
+                # 6. Detección de Pisos Estáticos (Doble/Triple Piso), Techos Estáticos (Doble/Triple Techo),
+                #    Pisos/Techos Dinámicos (EMA21 / SMA50) y Máximos Históricos (ATH)
+                ventana_chart = df_h.tail(378)  # ~18 meses para patrones de mediano/largo plazo
+                lows_w = ventana_chart['Low'] if 'Low' in ventana_chart.columns else ventana_chart['Close']
+                highs_w = ventana_chart['High'] if 'High' in ventana_chart.columns else ventana_chart['Close']
+
+                # Extraer pivotes estructurales separados al menos 15 ruedas entre sí
+                pivotes_min = []
+                roll_min_15 = lows_w.rolling(15, center=True).min()
+                for idx_i in range(len(lows_w)):
+                    if pd.notna(roll_min_15.iloc[idx_i]) and lows_w.iloc[idx_i] == roll_min_15.iloc[idx_i]:
+                        val_m = float(lows_w.iloc[idx_i])
+                        if not pivotes_min or (idx_i - pivotes_min[-1][0]) >= 15:
+                            pivotes_min.append((idx_i, val_m))
+                        elif val_m < pivotes_min[-1][1]:
+                            pivotes_min[-1] = (idx_i, val_m)
+
+                pivotes_max = []
+                roll_max_15 = highs_w.rolling(15, center=True).max()
+                for idx_i in range(len(highs_w)):
+                    if pd.notna(roll_max_15.iloc[idx_i]) and highs_w.iloc[idx_i] == roll_max_15.iloc[idx_i]:
+                        val_x = float(highs_w.iloc[idx_i])
+                        if not pivotes_max or (idx_i - pivotes_max[-1][0]) >= 15:
+                            pivotes_max.append((idx_i, val_x))
+                        elif val_x > pivotes_max[-1][1]:
+                            pivotes_max[-1] = (idx_i, val_x)
+
+                # Agrupar pivotes dentro de franja +-2.5% para identificar Doble / Triple Piso y Doble / Triple Techo
+                patrones_detectados = []
+                piso_multiple_usd = None
+                techo_multiple_usd = None
+
+                if len(pivotes_min) >= 2:
+                    ultimos_mins = pivotes_min[-6:]
+                    mejor_cluster_min = []
+                    for _, base_v in ultimos_mins:
+                        cluster = [v for _, v in ultimos_mins if abs(v - base_v) / base_v <= 0.025]
+                        if len(cluster) >= len(mejor_cluster_min):
+                            mejor_cluster_min = cluster
+                    if len(mejor_cluster_min) >= 3:
+                        piso_multiple_usd = round(float(np.mean(mejor_cluster_min)), 2)
+                        patrones_detectados.append(f"Triple Piso Estático (${piso_multiple_usd:,.2f})")
+                    elif len(mejor_cluster_min) == 2:
+                        piso_multiple_usd = round(float(np.mean(mejor_cluster_min)), 2)
+                        patrones_detectados.append(f"Doble Piso Estático (${piso_multiple_usd:,.2f})")
+
+                if len(pivotes_max) >= 2:
+                    ultimos_maxs = pivotes_max[-6:]
+                    mejor_cluster_max = []
+                    for _, base_x in ultimos_maxs:
+                        cluster = [v for _, v in ultimos_maxs if abs(v - base_x) / base_x <= 0.025]
+                        if len(cluster) >= len(mejor_cluster_max):
+                            mejor_cluster_max = cluster
+                    if len(mejor_cluster_max) >= 3:
+                        techo_multiple_usd = round(float(np.mean(mejor_cluster_max)), 2)
+                        patrones_detectados.append(f"Triple Techo Estático (${techo_multiple_usd:,.2f})")
+                    elif len(mejor_cluster_max) == 2:
+                        techo_multiple_usd = round(float(np.mean(mejor_cluster_max)), 2)
+                        patrones_detectados.append(f"Doble Techo Estático (${techo_multiple_usd:,.2f})")
+
+                # Determinar Soporte Estático / Dinámico activo
+                soportes_candidatos = [v for _, v in pivotes_min if v < p_actual * 0.99]
+                if piso_multiple_usd and piso_multiple_usd < p_actual * 1.02:
+                    soporte_usd = piso_multiple_usd
+                elif soportes_candidatos:
+                    soporte_usd = round(max(soportes_candidatos[-3:]), 2)
+                else:
+                    soporte_usd = round(float(lows_w.tail(252).quantile(0.12)), 2)
+                if soporte_usd >= p_actual:
+                    soporte_usd = round(p_actual * 0.92, 2)
+
+                # Evaluar Piso Dinámico (EMA 21 / SMA 50 en tendencia alcista)
+                ema21_alcista = ema21_val is not None and ema21_prev5 is not None and ema21_val > ema21_prev5
+                sma50_alcista = sma50_val is not None and sma50_prev10 is not None and sma50_val > sma50_prev10
+
+                if ema21_alcista and dist_ema21 is not None and -2.5 <= dist_ema21 <= 3.0:
+                    tipo_piso_str = f"Dinámico EMA21 (${ema21_val:,.2f})"
+                    if not patrones_detectados:
+                        patrones_detectados.append(f"Apoyo Piso Dinámico EMA21 (${ema21_val:,.2f})")
+                elif sma50_alcista and dist_sma50 is not None and -3.5 <= dist_sma50 <= 3.5:
+                    tipo_piso_str = f"Dinámico SMA50 (${sma50_val:,.2f})"
+                    if not patrones_detectados:
+                        patrones_detectados.append(f"Apoyo Piso Dinámico SMA50 (${sma50_val:,.2f})")
+                elif piso_multiple_usd:
+                    tipo_piso_str = f"Estático Múltiple (${soporte_usd:,.2f})"
+                else:
+                    tipo_piso_str = f"Estático Pivote (${soporte_usd:,.2f})"
+
+                # Determinar Resistencia Estática / Dinámica / Máximo Histórico (ATH)
+                techos_candidatos = [v for _, v in pivotes_max if v > p_actual * 1.01]
+                if techo_multiple_usd and techo_multiple_usd > p_actual * 0.985:
+                    resistencia_usd = techo_multiple_usd
+                elif techos_candidatos:
+                    resistencia_usd = round(min(techos_candidatos[-3:]), 2)
+                else:
+                    resistencia_usd = round(ath, 2)
+                if resistencia_usd <= p_actual:
+                    resistencia_usd = round(max(ath, p_actual * 1.10), 2)
+
+                if dist_ath is not None and dist_ath >= -1.5:
+                    tipo_techo_str = f"En Máx. Histórico ATH (${ath:,.2f})"
+                    patrones_detectados.insert(0, f"Zona Máx. Histórico ATH (${ath:,.2f})")
+                elif not ema21_alcista and ema21_val is not None and dist_ema21 is not None and -3.0 <= dist_ema21 <= 2.0:
+                    tipo_techo_str = f"Techo Dinámico EMA21 (${ema21_val:,.2f})"
+                elif techo_multiple_usd:
+                    tipo_techo_str = f"Estático Múltiple (${resistencia_usd:,.2f})"
+                else:
+                    tipo_techo_str = f"Estático Pivote (${resistencia_usd:,.2f})"
+
+                patron_chartista = " | ".join(patrones_detectados[:2]) if patrones_detectados else f"ATH: ${ath:,.2f} ({dist_ath:+.1f}%)"
+
+                stop_atr_usd = round(max(0.01, soporte_usd - (1.5 * atr14)), 2)
+                dist_soporte_pct = round(((p_actual / soporte_usd) - 1.0) * 100.0, 2) if soporte_usd > 0 else None
+                pot_resistencia_pct = round(((resistencia_usd / p_actual) - 1.0) * 100.0, 2) if p_actual > 0 else None
+
+                riesgo_usd = max(0.01, p_actual - stop_atr_usd)
+                beneficio_usd = max(0.0, resistencia_usd - p_actual)
+                rr_ratio = round(beneficio_usd / riesgo_usd, 2) if riesgo_usd > 0 else None
+
+                # Traducción a pesos por CEDEAR usando ratio oficial y CCL de mercado
+                if cedear_info and cedear_info.get("ratio") and ccl_mercado_live and ccl_mercado_live > 0:
+                    ratio_c = float(cedear_info["ratio"])
+                    soporte_cedear_ars = round((soporte_usd / ratio_c) * ccl_mercado_live, 2)
+                    resistencia_cedear_ars = round((resistencia_usd / ratio_c) * ccl_mercado_live, 2)
+
+                # 7. Fuerza Relativa 6M vs SPY
                 if retornos_spy is not None and len(close_s) >= 126 and len(retornos_spy) >= 120:
                     ret_6m_act = (float(close_s.iloc[-1]) / float(close_s.iloc[-126])) - 1.0
                     ret_6m_spy = float((1.0 + retornos_spy.tail(126)).prod() - 1.0)
                     rs_spy_6m = round((ret_6m_act - ret_6m_spy) * 100.0, 2)
 
-                # Cálculo de Entry Score (0-100): Tendencia (35) + Momentum RSI (30) + Fuerza Relativa SPY (20) + Descuento ATH (15)
-                pts_tend = 15.0
-                if sma200_val and sma50_val:
+                # 8. Entry Score (0-100) integrando Tendencia/EMAs (30), RSI/MACD (25), DMI/ADX (20), RS SPY (15), R/R (10)
+                pts_tend = 12.0
+                if sma200_val and sma50_val and ema21_val:
                     if p_actual > sma200_val and sma50_val > sma200_val:
-                        # Pullback saludable cerca de SMA50 en tendencia alcista
-                        if dist_sma50 is not None and -4.0 <= dist_sma50 <= 4.0:
-                            pts_tend = 35.0
+                        if (dist_ema21 is not None and -3.0 <= dist_ema21 <= 3.0) or (dist_sma50 is not None and -4.5 <= dist_sma50 <= 4.5):
+                            pts_tend = 30.0
                         else:
-                            pts_tend = 27.0
+                            pts_tend = 23.0
                     elif p_actual > sma200_val:
-                        pts_tend = 22.0
-                    elif dist_sma is not None and -12.0 <= dist_sma <= 0.0:
                         pts_tend = 18.0
+                    elif piso_multiple_usd and dist_soporte_pct is not None and dist_soporte_pct <= 4.0:
+                        pts_tend = 16.0
                     else:
-                        pts_tend = 8.0
+                        pts_tend = 6.0
 
-                pts_mom = 15.0
+                pts_mom = 12.0
                 if rsi_val is not None:
-                    if 30.0 <= rsi_val <= 48.0:
-                        pts_mom = 30.0
-                    elif rsi_val < 30.0:
-                        pts_mom = 26.0
-                    elif 48.0 < rsi_val <= 62.0:
-                        pts_mom = 20.0
-                    elif 62.0 < rsi_val <= 70.0:
-                        pts_mom = 12.0
-                    else:
-                        pts_mom = 4.0
+                    if 32.0 <= rsi_val <= 48.0: pts_mom = 21.0
+                    elif rsi_val < 32.0: pts_mom = 19.0
+                    elif 48.0 < rsi_val <= 62.0: pts_mom = 15.0
+                    elif 62.0 < rsi_val <= 70.0: pts_mom = 9.0
+                    else: pts_mom = 3.0
+                if "Alcista" in macd_estado:
+                    pts_mom = min(25.0, pts_mom + 4.0)
 
-                pts_rs = 10.0
+                pts_dmi = 10.0
+                if adx_val is not None and di_plus_val is not None and di_minus_val is not None:
+                    if di_plus_val > di_minus_val and adx_val >= 25.0:
+                        pts_dmi = 20.0
+                    elif di_plus_val > di_minus_val and adx_val >= 18.0:
+                        pts_dmi = 15.0
+                    elif di_minus_val > di_plus_val and adx_val >= 25.0:
+                        pts_dmi = 3.0
+                    else:
+                        pts_dmi = 9.0
+
+                pts_rs = 8.0
                 if rs_spy_6m is not None:
-                    if rs_spy_6m >= 10.0: pts_rs = 20.0
-                    elif rs_spy_6m >= 0.0: pts_rs = 15.0
-                    elif rs_spy_6m >= -10.0: pts_rs = 8.0
-                    else: pts_rs = 3.0
+                    if rs_spy_6m >= 10.0: pts_rs = 15.0
+                    elif rs_spy_6m >= 0.0: pts_rs = 11.0
+                    elif rs_spy_6m >= -10.0: pts_rs = 6.0
+                    else: pts_rs = 2.0
 
-                pts_ath = 7.0
-                if dist_ath is not None:
-                    if -25.0 <= dist_ath <= -8.0:
-                        pts_ath = 15.0
-                    elif -8.0 < dist_ath <= 0.0:
-                        pts_ath = 10.0
-                    elif -40.0 <= dist_ath < -25.0:
-                        pts_ath = 11.0
-                    else:
-                        pts_ath = 5.0
+                pts_rr = 5.0
+                if rr_ratio is not None:
+                    if rr_ratio >= 2.2: pts_rr = 10.0
+                    elif rr_ratio >= 1.5: pts_rr = 8.0
+                    elif rr_ratio >= 1.0: pts_rr = 5.0
+                    else: pts_rr = 2.0
 
-                entry_score = int(round(min(100.0, max(0.0, pts_tend + pts_mom + pts_rs + pts_ath))))
+                entry_score = int(round(min(100.0, max(0.0, pts_tend + pts_mom + pts_dmi + pts_rs + pts_rr))))
                 if entry_score >= 78:
                     entry_label = "Favorable (Buen punto técnico)"
                 elif entry_score >= 62:
@@ -994,18 +1219,77 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_4_ttm_strict_ent
                     entry_label = "Neutral (Esperar confirmación)"
                 else:
                     entry_label = "Desfavorable (Extendido / Débil)"
+
+                # 9. Propuesta Explicita de ENTRADA / MANTENER / SALIDA (Mediano y Largo Plazo)
+                es_alcista_est = ("Etapa 2" in tend_semanal) or (sma200_val is not None and p_actual > sma200_val)
+                es_bajista_est = ("Etapa 4" in tend_semanal) and (sma200_val is not None and p_actual < sma200_val)
+                dmi_bajista_fuerte = (di_minus_val is not None and di_plus_val is not None and di_minus_val > di_plus_val and (adx_val or 0) >= 23.0)
+                dmi_alcista = (di_plus_val is not None and di_minus_val is not None and di_plus_val > di_minus_val)
+                prima_ccl_act = cedear_info.get("prima_pct") if cedear_info else None
+
+                if es_bajista_est or (sma200_val is not None and p_actual < sma200_val and "Bajista" in macd_estado and dmi_bajista_fuerte):
+                    dictamen_tec = "🔴 SALIDA / EVITAR (Quiebre estructural y DMI bajista)"
+                elif rsi_val >= 72 and (pot_resistencia_pct is not None and pot_resistencia_pct <= 3.0):
+                    dictamen_tec = "🟠 TOMA PARCIAL / SALIDA (Sobrecompra en resistencia)"
+                elif es_alcista_est and rsi_val > 68:
+                    dictamen_tec = "🟡 MANTENER / NO PERSEGUIR (Extendido, esperar EMA21)"
+                elif es_alcista_est and dist_ath is not None and dist_ath >= -2.0 and (rvol_val is not None and rvol_val >= 1.25) and dmi_alcista:
+                    if prima_ccl_act is not None and prima_ccl_act >= 2.5:
+                        dictamen_tec = "🟡 RUPTURA ATH USD (Esperar compresión prima CCL)"
+                    else:
+                        dictamen_tec = "🟢 ENTRADA (Ruptura Máx. Histórico con volumen)"
+                elif (es_alcista_est or piso_multiple_usd is not None) and (
+                    (dist_ema21 is not None and -2.5 <= dist_ema21 <= 3.0) or
+                    (dist_sma50 is not None and -4.5 <= dist_sma50 <= 3.5) or
+                    (dist_soporte_pct is not None and dist_soporte_pct <= 5.5)
+                ) and not dmi_bajista_fuerte:
+                    if prima_ccl_act is not None and prima_ccl_act >= 2.5:
+                        dictamen_tec = "🟡 BUEN PISO USD (Prima CCL elevada > 2.5%)"
+                    else:
+                        soporte_tag = "Doble/Triple Piso" if piso_multiple_usd else "Piso Dinámico EMA21/SMA50"
+                        dictamen_tec = f"🟢 ENTRADA (Acumulación en {soporte_tag})"
+                elif es_alcista_est:
+                    dictamen_tec = "🟡 MANTENER (Tendencia sana, esperar retroceso)"
+                else:
+                    dictamen_tec = "🟡 ESPERAR CONFIRMACIÓN (Lateral / Sin tendencia)"
+
+                # 10. Serie compacta (últimas 252 ruedas) para el gráfico interactivo individual
+                df_chart_src = pd.DataFrame({
+                    "Fecha": close_s.index,
+                    "Precio": close_s.values,
+                    "EMA21": ema21_s.values,
+                    "SMA50": sma50_s.values,
+                    "SMA200": sma200_s.values,
+                    "RSI": rsi_series.values
+                }).tail(252)
+                for _, r_c in df_chart_src.iterrows():
+                    chart_records.append({
+                        "Fecha": r_c["Fecha"].strftime("%Y-%m-%d") if hasattr(r_c["Fecha"], "strftime") else str(r_c["Fecha"])[:10],
+                        "Precio": round(float(r_c["Precio"]), 2),
+                        "EMA21": round(float(r_c["EMA21"]), 2) if pd.notna(r_c["EMA21"]) else None,
+                        "SMA50": round(float(r_c["SMA50"]), 2) if pd.notna(r_c["SMA50"]) else None,
+                        "SMA200": round(float(r_c["SMA200"]), 2) if pd.notna(r_c["SMA200"]) else None,
+                        "RSI": round(float(r_c["RSI"]), 1) if pd.notna(r_c["RSI"]) else None,
+                    })
         except Exception:
             pass
         
         datos_tecnicos.append({
             "Ticker": ticker,
-            "Dist. Máx Histórico": dist_ath,
-            "RSI (14d)": rsi_val,
-            "Estado RSI": estado_rsi,
-            "Dist. Media 50d": dist_sma50,
+            "Empresa": nombre_empresa,
+            "Tendencia Semanal": tend_semanal,
+            "Dist. EMA 21d / SMA 50d": f"{dist_ema21:+.1f}% / {dist_sma50:+.1f}%" if (dist_ema21 is not None and dist_sma50 is not None) else "-",
             "Dist. Media 200d": dist_sma,
-            "Fuerza Rel. 6M vs SPY": rs_spy_6m,
-            "Entry Score (0-100)": entry_score
+            "Dist. Máx. Histórico": dist_ath,
+            "RSI (14d) / MACD": f"{rsi_val:.1f} · {macd_estado}" if rsi_val is not None else "-",
+            "DMI / ADX (14d)": dmi_estado,
+            "Volumen Rel. (RVOL)": f"{rvol_val:.2f}x" if rvol_val is not None else "-",
+            "Patrón / Nivel Clave": patron_chartista,
+            "Soporte USD (CEDEAR ARS)": f"${soporte_usd:,.2f} (${soporte_cedear_ars:,.0f})" if (soporte_usd and soporte_cedear_ars) else (f"${soporte_usd:,.2f}" if soporte_usd else "-"),
+            "Resistencia USD (CEDEAR ARS)": f"${resistencia_usd:,.2f} (${resistencia_cedear_ars:,.0f})" if (resistencia_usd and resistencia_cedear_ars) else (f"${resistencia_usd:,.2f}" if resistencia_usd else "-"),
+            "Stop ATR / Riesgo-Benef.": f"${stop_atr_usd:,.2f} (1:{rr_ratio:.2f})" if (stop_atr_usd and rr_ratio is not None) else "-",
+            "Entry Score (0-100)": entry_score,
+            "Propuesta Acción": dictamen_tec
         })
 
         icon_r, icon_e = '●', '●'
@@ -1049,8 +1333,15 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_4_ttm_strict_ent
             "nombre": nombre_empresa, "rev_t": icon_r, "eps_t": icon_e,
             "net_margin": margen_neto if margen_neto is not None else -1, "upside_val": upside,
             "beta_val": beta_val if beta_val is not None else 99, "rsi_val": rsi_val, "dist_sma": dist_sma,
-            "dist_sma50": dist_sma50, "rs_spy_6m": rs_spy_6m,
+            "dist_sma50": dist_sma50, "dist_ema21": dist_ema21, "dist_ath": dist_ath, "rs_spy_6m": rs_spy_6m,
+            "tend_semanal": tend_semanal, "macd_estado": macd_estado, "dmi_estado": dmi_estado,
+            "rvol_val": rvol_val, "patron_chartista": patron_chartista,
+            "tipo_piso_str": tipo_piso_str, "tipo_techo_str": tipo_techo_str,
+            "soporte_usd": soporte_usd, "resistencia_usd": resistencia_usd, "stop_atr_usd": stop_atr_usd,
+            "soporte_cedear_ars": soporte_cedear_ars, "resistencia_cedear_ars": resistencia_cedear_ars,
+            "rr_ratio": rr_ratio, "dictamen_tec": dictamen_tec,
             "entry_score": entry_score, "entry_label": entry_label,
+            "chart_records": chart_records,
             "logo_url": logo_url
         }
 
