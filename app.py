@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.5 - Radar Técnico Auto-Explicativo (DMI/ADX con Fuerza, Fibonacci & CEDEARs)"
+APP_VERSION = "v20.6 - Inspección Gráfica (EMA9, EMA21, SMA50, SMA200 & Precio Destacado)"
 
 inyectar_css()
 st.markdown('''
@@ -1026,7 +1026,7 @@ else:
 
             # Selector de Inspección Gráfica Individual (toma automáticamente los activos sincronizados en la sesión)
             st.write("")
-            st.subheader("📈 Inspección Gráfica Individual (Precio USD, EMA 21, SMA 50/200, Pisos/Techos & RSI)")
+            st.subheader("📈 Inspección Gráfica Individual (Precio USD, EMA 9/21, SMA 50/200, Pisos/Techos & RSI)")
             tickers_disp = [t for t in st.session_state.get("tickers", []) if t in st.session_state.analisis]
             if tickers_disp:
                 col_sel_g, col_kpi_g = st.columns([1.3, 2.7])
@@ -1061,17 +1061,22 @@ else:
                     df_g = pd.DataFrame(recs)
                     df_g["Fecha"] = pd.to_datetime(df_g["Fecha"])
 
-                    # Panel superior: Precio + EMA21 + SMA50 + SMA200 + Líneas horizontales de Soporte, Resistencia y Stop
-                    cols_serie = [c for c in ["Precio", "EMA21", "SMA50", "SMA200"] if c in df_g.columns]
+                    # Panel superior: Precio (línea más gruesa) + EMA9 (verde) + EMA21 (amarillo) + SMA50 (rojo) + SMA200 (lila)
+                    cols_serie = [c for c in ["Precio", "EMA9", "EMA21", "SMA50", "SMA200"] if c in df_g.columns]
                     df_lines = df_g.melt(id_vars=["Fecha"], value_vars=cols_serie, var_name="Serie", value_name="Valor").dropna()
                     escala_colores = alt.Scale(
-                        domain=["Precio", "EMA21", "SMA50", "SMA200"],
-                        range=["#ffffff", "#38bdf8", "#2ecca6", "#ffd54f"]
+                        domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+                        range=["#ffffff", "#2ecca6", "#ffd54f", "#ff6b6b", "#c084fc"]
                     )
-                    base_price = alt.Chart(df_lines).mark_line(strokeWidth=2).encode(
+                    escala_grosores = alt.Scale(
+                        domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+                        range=[3.2, 1.7, 1.7, 1.7, 1.8]
+                    )
+                    base_price = alt.Chart(df_lines).mark_line().encode(
                         x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%b %y")),
                         y=alt.Y("Valor:Q", title="Precio Subyacente (USD)", scale=alt.Scale(zero=False)),
                         color=alt.Color("Serie:N", scale=escala_colores, legend=alt.Legend(orient="top", title=None)),
+                        size=alt.Size("Serie:N", scale=escala_grosores, legend=None),
                         tooltip=[alt.Tooltip("Fecha:T", format="%Y-%m-%d"), "Serie:N", alt.Tooltip("Valor:Q", format="$.2f")]
                     )
 
