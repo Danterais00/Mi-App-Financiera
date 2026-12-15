@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v19.1 - Fase 2: FCF Ajustado por SBC, Shareholder Yield & DCF Inverso"
+APP_VERSION = "v19.2 - Fase 3: Capa CEDEAR (CCL Implícito, Prima & Liquidez BYMA)"
 
 inyectar_css()
 st.markdown('''
@@ -827,7 +827,7 @@ else:
 
         if menu_seccion == "Datos y Valuación":
             st.header("Valuación Futura y Perfil de Mercado")
-            filas_mostrar = ["Empresa", "Precio", "Fair Value (Target)", "Upside (%)", "Beta", "Volumen Promedio", "Forward P/E", "PEG Ratio", "EV/EBITDA", "Consenso (1-5)"]
+            filas_mostrar = ["Empresa", "Precio", "Fair Value (Target)", "Upside (%)", "Beta", "Volumen Promedio", "Forward P/E", "PEG Ratio", "EV/EBITDA", "Consenso (1-5)", "CEDEAR Precio (ARS)", "CEDEAR Ratio", "CCL Implícito ($)", "Prima CCL (%)", "Liquidez BYMA (M ARS)"]
             filas_reales = [f for f in filas_mostrar if f in dft.index]
             df_val = dft.loc[filas_reales]
             h1 = '<div class="table-container freeze-table-container freeze-1col"><table class="custom-table"><tr class="row-sticky-1"><th class="sticky-col-1">Indicador</th>'
@@ -849,7 +849,17 @@ else:
                     elif idx == "Upside (%)":
                         v_sh = f"{float(val)*100:.2f}%"
                         if float(val) > 0: cls = "highlight-green"
-                    elif idx in ["Precio", "Fair Value (Target)"]: v_sh = f"${float(val):,.2f}"
+                    elif idx in ["Precio", "Fair Value (Target)", "CEDEAR Precio (ARS)", "CCL Implícito ($)"]: v_sh = f"${float(val):,.2f}"
+                    elif idx == "CEDEAR Ratio": v_sh = f"{int(float(val))}:1"
+                    elif idx == "Prima CCL (%)":
+                        v_pr = float(val)
+                        v_sh = f"{v_pr:+.2f}%"
+                        if v_pr <= -0.5: cls = "highlight-green"
+                        elif v_pr >= 2.5: cls = "highlight-red"
+                    elif idx == "Liquidez BYMA (M ARS)":
+                        v_liq = float(val)
+                        v_sh = f"${v_liq:,.1f}M"
+                        if v_liq < 30.0: cls = "highlight-red"
                     elif idx == "Consenso (1-5)":
                         v_c = float(val); v_sh = f"{v_c:.1f}"
                         if v_c <= 2.5: cls = "highlight-green"
@@ -1051,6 +1061,16 @@ else:
                             elif r_rsi > 70: tec_str = f"🔴 Sobrecompra (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
                             else: tec_str = f"⚪ Neutral (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
 
+                        c_ars = get_val(dft, "CEDEAR Precio (ARS)", ticker)
+                        c_ccl = get_val(dft, "CCL Implícito ($)", ticker)
+                        c_pri = get_val(dft, "Prima CCL (%)", ticker)
+                        c_liq = get_val(dft, "Liquidez BYMA (M ARS)", ticker)
+                        cedear_html_line = ""
+                        if c_ars is not None and c_ccl is not None:
+                            pri_color = "#2ecca6" if (c_pri is not None and c_pri <= 0) else "#ff6b6b" if (c_pri is not None and c_pri >= 2.5) else "#ffd54f"
+                            liq_badge = f" · Liq. BYMA: <strong>${c_liq:,.1f}M ARS</strong>{' ⚠️ <em>(Baja liquidez local)</em>' if (c_liq is not None and c_liq < 30.0) else ''}" if c_liq is not None else ""
+                            cedear_html_line = f"<p style='margin: 0;'><strong>• Operativa CEDEAR (BYMA):</strong> ${c_ars:,.2f} ARS · CCL Implícito: <strong>${c_ccl:,.2f}</strong> (<span style='color:{pri_color}; font-weight:bold;'>Prima: {c_pri:+.2f}%</span>){liq_badge}</p>"
+
                         html_ficha = (
                             f"<div style='font-size: 0.88rem; line-height: 1.5; color: #cbd5e1; padding: 2px 0;'>"
                             f"<p style='margin: 0 0 6px 0; color:#ffffff; font-weight: 600; font-size: 1.0rem;'>{empresa} — Dictamen Institucional</p>"
@@ -1058,7 +1078,8 @@ else:
                             f"<p style='margin: 0 0 4px 0;'><strong>• Nivel 2 (Tracción y Valoración):</strong> {' · '.join(n2_parts) if n2_parts else 'Aprobado.'}</p>"
                             f"<p style='margin: 0 0 4px 0;'><strong>• Nivel 3 (Foso y Gestión IA):</strong> {moat_info.get('ventaja', '-')} | <em>Capital:</em> {moat_info.get('capital_allocation', '-')}</p>"
                             f"<p style='margin: 0 0 4px 0;'><strong>• Riesgos Clave:</strong> {moat_info.get('riesgos', '-')}</p>"
-                            f"<p style='margin: 0;'><strong>• Contexto Técnico:</strong> {tec_str}</p>"
+                            f"<p style='margin: 0 0 4px 0;'><strong>• Contexto Técnico:</strong> {tec_str}</p>"
+                            f"{cedear_html_line}"
                             f"</div>"
                         )
                         st.markdown(html_ficha, unsafe_allow_html=True)
