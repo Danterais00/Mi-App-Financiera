@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.11 - Menú Dual Restaurado, Carga Silenciosa & Selección Reactiva"
+APP_VERSION = "v18.13 - Grilla Uniforme 3x3 Mercado Argentino & Menú Dual Fijo"
 
 inyectar_css()
 
@@ -44,15 +44,21 @@ if 'editor_scope_actual' not in st.session_state:
     st.session_state.editor_scope_actual = ""
 if 'seccion_activa' not in st.session_state:
     st.session_state.seccion_activa = "Selección de Cartera"
-if 'nav_seq' not in st.session_state:
-    st.session_state.nav_seq = 0
+if 'nav_seq_cartera' not in st.session_state:
+    st.session_state.nav_seq_cartera = 0
+if 'nav_seq_mercado' not in st.session_state:
+    st.session_state.nav_seq_mercado = 0
 
 OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"]
 OPCIONES_MERCADO = ["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"]
 
 def ir_a_seccion(nombre_seccion):
     st.session_state.seccion_activa = nombre_seccion
-    st.session_state.nav_seq += 1
+    # Solo renueva el menú de destino para que los menús no se contraigan ni parpadeen
+    if nombre_seccion in OPCIONES_CARTERA:
+        st.session_state.nav_seq_cartera += 1
+    elif nombre_seccion in OPCIONES_MERCADO:
+        st.session_state.nav_seq_mercado += 1
 
 en_cartera = st.session_state.seccion_activa in OPCIONES_CARTERA
 en_mercado = st.session_state.seccion_activa in OPCIONES_MERCADO
@@ -64,13 +70,17 @@ def _on_nav_cartera(key):
     val = st.session_state.get(key)
     if val:
         st.session_state.seccion_activa = val
-        st.session_state.nav_seq += 1
+        # Si veníamos desde Mercado, desmarcamos Mercado incrementando solo su secuencia
+        if not en_cartera:
+            st.session_state.nav_seq_mercado += 1
 
 def _on_nav_mercado(key):
     val = st.session_state.get(key)
     if val:
         st.session_state.seccion_activa = val
-        st.session_state.nav_seq += 1
+        # Si veníamos desde Cartera, desmarcamos Cartera incrementando solo su secuencia
+        if not en_mercado:
+            st.session_state.nav_seq_cartera += 1
 
 # Estilos de selección: solo el bloque activo muestra fondo resaltado (evita doble marcado simultáneo)
 estilo_sel_cartera = (
@@ -95,7 +105,7 @@ with st.sidebar:
         options=OPCIONES_CARTERA,
         icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
         default_index=idx_cartera_actual,
-        key=f"nav_cartera_{st.session_state.nav_seq}",
+        key=f"nav_cartera_{st.session_state.nav_seq_cartera}",
         on_change=_on_nav_cartera,
         styles={
             "container": {"padding": "0!important", "background-color": "transparent"},
@@ -112,7 +122,7 @@ with st.sidebar:
         options=OPCIONES_MERCADO,
         icons=['globe-americas', 'pie-chart', 'currency-dollar', 'robot', 'newspaper'],
         default_index=idx_mercado_actual,
-        key=f"nav_mercado_{st.session_state.nav_seq}",
+        key=f"nav_mercado_{st.session_state.nav_seq_mercado}",
         on_change=_on_nav_mercado,
         styles={
             "container": {"padding": "0!important", "background-color": "transparent"},
@@ -434,17 +444,31 @@ def render_nivel1_macro():
         texto_merv_usd = f"USD {macro_arg_data.get('merval_usd', {}).get('valor', 0):,.0f}" if macro_arg_data.get('merval_usd', {}).get('valor') else 'N/D'
         texto_al30 = f"${macro_arg_data.get('bono_al30', {}).get('valor', 0):,.2f}" if macro_arg_data.get('bono_al30', {}).get('valor') else 'N/D'
         
+        celdas_3x3 = [
+            ("MERVAL (ARS)", texto_merv_val),
+            ("MERVAL (USD)", texto_merv_usd),
+            ("RIESGO PAÍS", texto_rp_val),
+            ("BONO AL30", texto_al30),
+            ("INFLACIÓN", texto_inf),
+            ("RESERVAS BRUTAS (BCRA)", texto_reservas),
+            ("TASA BADLAR", texto_badlar),
+            ("TNA (PF 30D)", texto_tna),
+            ("TASA TAMAR", texto_tamar),
+        ]
+        items_html = ""
+        for idx_c, (lbl_c, val_c) in enumerate(celdas_3x3):
+            borde_top = "border-top: 1px solid #2a2e39; padding-top: 12px;" if idx_c >= 3 else "padding-bottom: 12px;"
+            borde_izq = "border-left: 1px solid #2a2e39; padding-left: 12px;" if (idx_c % 3) != 0 else "padding-right: 8px;"
+            items_html += (
+                f"<div style='box-sizing: border-box; {borde_top} {borde_izq} display: flex; flex-direction: column; justify-content: center;'>"
+                f"<p style='margin:0; color:#a3a8b8; font-size:0.72rem; font-weight:700; letter-spacing:0.3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{lbl_c}</p>"
+                f"<h4 style='margin:6px 0 0 0; color:#ffffff; font-size: 1.02rem; font-weight: 700;'>{val_c}</h4>"
+                f"</div>"
+            )
         html_caja = (
-            f"<div style='background-color: #12161f; padding: 15px; border-radius: 8px; border: 1px solid #2a2e39; margin-bottom:15px; display: flex; justify-content: space-between; flex-wrap: wrap;'>"
-            f"<div style='width: 24%; margin-bottom: 10px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>MERVAL (ARS)</p><h4 style='margin:5px 0; color:#fff; font-size: 0.95rem;'>{texto_merv_val}</h4></div>"
-            f"<div style='width: 24%; border-left: 1px solid #2a2e39; padding-left: 8px; margin-bottom: 10px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>MERVAL (USD)</p><h4 style='margin:5px 0; color:#2ecca6; font-size: 0.95rem;'>{texto_merv_usd}</h4></div>"
-            f"<div style='width: 24%; border-left: 1px solid #2a2e39; padding-left: 8px; margin-bottom: 10px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>RIESGO PAÍS</p><h4 style='margin:5px 0; color:#fff; font-size: 0.95rem;'>{texto_rp_val}</h4></div>"
-            f"<div style='width: 24%; border-left: 1px solid #2a2e39; padding-left: 8px; margin-bottom: 10px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>BONO AL30</p><h4 style='margin:5px 0; color:#fff; font-size: 0.95rem;'>{texto_al30}</h4></div>"
-            f"<div style='width: 24%; padding-top: 10px; border-top: 1px solid #2a2e39;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>INFLACIÓN</p><h4 style='margin:5px 0; color:#fff; font-size: 0.95rem;'>{texto_inf}</h4></div>"
-            f"<div style='width: 24%; padding-top: 10px; border-top: 1px solid #2a2e39; border-left: 1px solid #2a2e39; padding-left: 8px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>TASA TAMAR</p><h4 style='margin:5px 0; color:#ffd54f; font-size: 0.95rem;'>{texto_tamar}</h4></div>"
-            f"<div style='width: 24%; padding-top: 10px; border-top: 1px solid #2a2e39; border-left: 1px solid #2a2e39; padding-left: 8px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>TASA BADLAR</p><h4 style='margin:5px 0; color:#ffd54f; font-size: 0.95rem;'>{texto_badlar}</h4></div>"
-            f"<div style='width: 24%; padding-top: 10px; border-top: 1px solid #2a2e39; border-left: 1px solid #2a2e39; padding-left: 8px;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>TNA (PF 30D)</p><h4 style='margin:5px 0; color:#ffd54f; font-size: 0.95rem;'>{texto_tna}</h4></div>"
-            f"<div style='width: 100%; padding-top: 10px; margin-top: 10px; border-top: 1px solid #2a2e39; display: flex; justify-content: space-between; align-items: center;'><p style='margin:0; color:#a3a8b8; font-size:0.7rem; font-weight:bold;'>RESERVAS INTERNACIONALES BRUTAS (BCRA)</p><h4 style='margin:0; color:#2ecca6; font-size: 0.95rem;'>{texto_reservas}</h4></div>"
+            f"<div style='background-color: #12161f; padding: 16px; border-radius: 8px; border: 1px solid #2a2e39; margin-bottom:15px; "
+            f"display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));'>"
+            f"{items_html}"
             f"</div>"
         )
         st.markdown(html_caja, unsafe_allow_html=True)
