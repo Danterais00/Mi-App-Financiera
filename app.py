@@ -3,6 +3,7 @@ st.set_page_config(page_title="SmartInvest", layout="wide", initial_sidebar_stat
 
 import pandas as pd
 import altair as alt
+from streamlit_option_menu import option_menu
 
 from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
 from data.extractor import descargar_datos_mercado
@@ -25,42 +26,9 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.10 - Indicador Visual Limpio, Navegación Nativa & Selección Reactiva"
+APP_VERSION = "v18.11 - Menú Dual Restaurado, Carga Silenciosa & Selección Reactiva"
 
 inyectar_css()
-
-# CSS dedicado para convertir el selector nativo del sidebar en botones limpios tipo menú moderno
-st.markdown("""
-<style>
-    section[data-testid="stSidebar"] div[role="radiogroup"] {
-        gap: 4px;
-    }
-    section[data-testid="stSidebar"] div[role="radiogroup"] label {
-        background-color: transparent;
-        border-radius: 8px;
-        padding: 7px 12px;
-        margin: 0;
-        border: 1px solid transparent;
-        transition: all 0.15s ease;
-        cursor: pointer;
-    }
-    section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {
-        background-color: #1f2430;
-    }
-    section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
-        background-color: #4d8bf0;
-        color: #ffffff !important;
-        font-weight: 600;
-    }
-    section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p {
-        color: #ffffff !important;
-        font-weight: 600 !important;
-    }
-    section[data-testid="stSidebar"] div[role="radiogroup"] label > div:first-child {
-        display: none;
-    }
-</style>
-""", unsafe_allow_html=True)
 
 if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
@@ -74,44 +42,87 @@ if 'editor_base_tickers' not in st.session_state:
     st.session_state.editor_base_tickers = []
 if 'editor_scope_actual' not in st.session_state:
     st.session_state.editor_scope_actual = ""
+if 'seccion_activa' not in st.session_state:
+    st.session_state.seccion_activa = "Selección de Cartera"
+if 'nav_seq' not in st.session_state:
+    st.session_state.nav_seq = 0
 
-ETIQUETAS_MENU = {
-    "🏠  Selección de Cartera": "Selección de Cartera",
-    "🏢  Datos y Valuación": "Datos y Valuación",
-    "📊  Comparativa": "Comparativa",
-    "📈  Evolución Financiera": "Evolución Financiera",
-    "📉  Análisis Técnico": "Análisis Técnico",
-    "🏆  Top 5 Elite": "Top 5 Elite",
-    "🌍  Macro y Renta Fija": "Macro y Renta Fija",
-    "🥧  Valuaciones y Sectores": "Valuaciones y Sectores",
-    "💵  Screener Merval": "Screener Merval",
-    "🤖  Informe Estratégico IA": "Informe Estratégico IA",
-    "📰  Noticias de Cartera": "Noticias de Cartera",
-}
-INVERSO_MENU = {v: k for k, v in ETIQUETAS_MENU.items()}
-OPCIONES_MENU_VISUAL = list(ETIQUETAS_MENU.keys())
-
-if 'nav_menu_nativo' not in st.session_state:
-    st.session_state.nav_menu_nativo = "🏠  Selección de Cartera"
+OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"]
+OPCIONES_MERCADO = ["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"]
 
 def ir_a_seccion(nombre_seccion):
-    etiqueta = INVERSO_MENU.get(nombre_seccion, "🏠  Selección de Cartera")
-    st.session_state.nav_menu_nativo = etiqueta
+    st.session_state.seccion_activa = nombre_seccion
+    st.session_state.nav_seq += 1
+
+en_cartera = st.session_state.seccion_activa in OPCIONES_CARTERA
+en_mercado = st.session_state.seccion_activa in OPCIONES_MERCADO
+
+idx_cartera_actual = OPCIONES_CARTERA.index(st.session_state.seccion_activa) if en_cartera else 0
+idx_mercado_actual = OPCIONES_MERCADO.index(st.session_state.seccion_activa) if en_mercado else 0
+
+def _on_nav_cartera(key):
+    val = st.session_state.get(key)
+    if val:
+        st.session_state.seccion_activa = val
+        st.session_state.nav_seq += 1
+
+def _on_nav_mercado(key):
+    val = st.session_state.get(key)
+    if val:
+        st.session_state.seccion_activa = val
+        st.session_state.nav_seq += 1
+
+# Estilos de selección: solo el bloque activo muestra fondo resaltado (evita doble marcado simultáneo)
+estilo_sel_cartera = (
+    {"background-color": "#4d8bf0", "color": "#ffffff", "font-weight": "600"}
+    if en_cartera else
+    {"background-color": "transparent", "color": "#a3a8b8", "font-weight": "400"}
+)
+estilo_sel_mercado = (
+    {"background-color": "#2ecca6", "color": "#0b0e14", "font-weight": "700"}
+    if en_mercado else
+    {"background-color": "transparent", "color": "#a3a8b8", "font-weight": "400"}
+)
 
 with st.sidebar:
     st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>PERFIL DE EMBUDOS</p>", unsafe_allow_html=True)
     modo_estrategia = st.selectbox("Estrategia activa:", ["Crecimiento (Agresivo)", "Fortaleza (Defensivo)"], label_visibility="collapsed")
     st.write("")
 
-    st.markdown("<p style='color:#8ba1b6; font-size:0.72rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 CARTERA · 🌎 MERCADO & IA</p>", unsafe_allow_html=True)
-    seleccion_visual = st.radio(
-        "Navegación:",
-        options=OPCIONES_MENU_VISUAL,
-        key="nav_menu_nativo",
-        label_visibility="collapsed"
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 ANÁLISIS DE CARTERA</p>", unsafe_allow_html=True)
+    option_menu(
+        menu_title=None,
+        options=OPCIONES_CARTERA,
+        icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
+        default_index=idx_cartera_actual,
+        key=f"nav_cartera_{st.session_state.nav_seq}",
+        on_change=_on_nav_cartera,
+        styles={
+            "container": {"padding": "0!important", "background-color": "transparent"},
+            "icon": {"color": "#a3a8b8", "font-size": "15px"},
+            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
+            "nav-link-selected": estilo_sel_cartera,
+        }
     )
 
-menu_seccion = ETIQUETAS_MENU.get(seleccion_visual, "Selección de Cartera")
+    st.write("")
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>🌎 MERCADO & ESTRATEGIA IA</p>", unsafe_allow_html=True)
+    option_menu(
+        menu_title=None,
+        options=OPCIONES_MERCADO,
+        icons=['globe-americas', 'pie-chart', 'currency-dollar', 'robot', 'newspaper'],
+        default_index=idx_mercado_actual,
+        key=f"nav_mercado_{st.session_state.nav_seq}",
+        on_change=_on_nav_mercado,
+        styles={
+            "container": {"padding": "0!important", "background-color": "transparent"},
+            "icon": {"color": "#a3a8b8", "font-size": "15px"},
+            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
+            "nav-link-selected": estilo_sel_mercado,
+        }
+    )
+
+menu_seccion = st.session_state.seccion_activa
 
 st.markdown(f"""
     <div style="margin-top: -30px; margin-bottom: 18px;">
@@ -395,7 +406,7 @@ def render_inicio_seleccion():
 def render_nivel1_macro():
     st.header("🌍 Nivel 1: Contexto Macroeconómico y Renta Fija")
     brecha_calculada = None
-    with st.spinner("Sincronizando datos macroeconómicos, tasas y curvas de renta fija..."):
+    with st.spinner(""):
         macro_arg_data = obtener_macro_argentina()
         macro_int_data = obtener_macro_internacional()
         eventos_eeuu = obtener_eventos_macro_eeuu()
@@ -501,7 +512,7 @@ def render_nivel1_macro():
 @st.fragment
 def render_valuaciones_y_sectores():
     st.header("📊 Niveles 2 y 3: Valuaciones Relativas y Sectores GICS")
-    with st.spinner("Descargando métricas de valuación institucional y fortaleza sectorial..."):
+    with st.spinner(""):
         val_data = obtener_valuaciones_mercado()
         datos_sectores = obtener_datos_gics()
 
@@ -533,7 +544,7 @@ def render_nivel4_merval():
     st.header("📈 Nivel 4: Screener Dinámico (Merval y Panel General)")
     st.write("Evaluación integral de liquidez (20 ruedas en ARS y USD), valuación contable y momento técnico.")
     
-    with st.spinner("Analizando mercado local y calculando RSI..."):
+    with st.spinner(""):
         merval_data = obtener_datos_merval()
         df_completo = pd.DataFrame(merval_data)
         
@@ -605,7 +616,7 @@ def render_nivel5_ia():
     st.write("Integra la macro local e internacional, las tasas de Lecaps/Boncaps/CER, Soberanos (AL30/GD30) y ONs con las valuaciones bursátiles para recomendar la estrategia por perfil (**Conservador**, **Moderado**, **Agresivo**) y moneda (**Pesos** y **Dólares**).")
     
     if st.button("Generar Informe Fundamental y Estrategia", type="primary"):
-        with st.spinner("Compilando datos macro, curvas de renta fija y redactando informe estratégico..."):
+        with st.spinner(""):
             macro_arg = obtener_macro_argentina()
             macro_int = obtener_macro_internacional()
             gics = obtener_datos_gics()
@@ -633,7 +644,7 @@ def render_noticias_cartera():
     st.header("📰 Titulares Recientes de tu Cartera")
     if st.session_state.get("datos_cargados"):
         render_barra_estado_cartera()
-        with st.spinner("Rastreando agencias de noticias..."):
+        with st.spinner(""):
             noticias = obtener_noticias_acciones(st.session_state.tickers)
             for ticker, headlines in noticias.items():
                 if headlines:
