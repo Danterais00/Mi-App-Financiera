@@ -6,8 +6,124 @@ def _v(val):
         return None
     try:
         return float(val)
-    except:
+    except Exception:
         return None
+
+# ==============================================================================
+# PERFILES SECTORIALES (Define reglas eliminatorias y métricas aplicables)
+# ==============================================================================
+PERFILES_SECTOR = {
+    "Financiero": {
+        "es_financiero": True,
+        "roic_min": None,
+        "op_margin_min": None,
+        "cash_conv_min": None,
+        "int_cov_min": None,
+        "deuda_ebitda_max_def": None,
+        "deuda_ebitda_max_agr": None,
+        "curr_ratio_min": None,
+        "roe_min": 0.08,
+        "roa_min": 0.007,
+        "dilucion_max": 0.06,
+    },
+    "Utilities": {
+        "es_financiero": False,
+        "roic_min": 0.04,
+        "op_margin_min": 0.08,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 1.8,
+        "deuda_ebitda_max_def": 5.5,
+        "deuda_ebitda_max_agr": 6.5,
+        "curr_ratio_min": None,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.06,
+    },
+    "Real Estate": {
+        "es_financiero": False,
+        "roic_min": 0.035,
+        "op_margin_min": 0.10,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 1.8,
+        "deuda_ebitda_max_def": 6.0,
+        "deuda_ebitda_max_agr": 7.0,
+        "curr_ratio_min": None,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.08,
+    },
+    "Cons. Básico": {
+        "es_financiero": False,
+        "roic_min": 0.06,
+        "op_margin_min": 0.02,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 2.0,
+        "deuda_ebitda_max_def": 3.0,
+        "deuda_ebitda_max_agr": 4.0,
+        "curr_ratio_min": 0.65,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.06,
+    },
+    "Cons. Discrecional": {
+        "es_financiero": False,
+        "roic_min": 0.06,
+        "op_margin_min": 0.025,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 2.0,
+        "deuda_ebitda_max_def": 2.8,
+        "deuda_ebitda_max_agr": 3.8,
+        "curr_ratio_min": 0.75,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.06,
+    },
+    "Energía": {
+        "es_financiero": False,
+        "roic_min": 0.05,
+        "op_margin_min": 0.05,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 2.0,
+        "deuda_ebitda_max_def": 3.0,
+        "deuda_ebitda_max_agr": 4.0,
+        "curr_ratio_min": 0.85,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.06,
+    },
+    "Materiales": {
+        "es_financiero": False,
+        "roic_min": 0.05,
+        "op_margin_min": 0.05,
+        "cash_conv_min": 0.55,
+        "int_cov_min": 2.0,
+        "deuda_ebitda_max_def": 3.0,
+        "deuda_ebitda_max_agr": 4.0,
+        "curr_ratio_min": 0.85,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": 0.06,
+    },
+}
+
+PERFIL_DEFAULT = {
+    "es_financiero": False,
+    "roic_min": 0.06,
+    "op_margin_min": 0.03,
+    "cash_conv_min": 0.55,
+    "int_cov_min": 2.0,
+    "deuda_ebitda_max_def": 2.5,
+    "deuda_ebitda_max_agr": 3.5,
+    "curr_ratio_min": 0.85,
+    "roe_min": None,
+    "roa_min": None,
+    "dilucion_max": 0.06,
+}
+
+def _obtener_perfil_sector(sector):
+    if not sector:
+        return PERFIL_DEFAULT
+    return PERFILES_SECTOR.get(sector, PERFIL_DEFAULT)
 
 def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
     """
@@ -54,10 +170,12 @@ def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
     resultados["precio"] = round(precio, 2)
     return resultados
 
-def _formatear_snapshot_indicadores(d):
+def _formatear_snapshot_indicadores(d, sector="General"):
     """Construye un resumen compacto de los indicadores reales capturados para auditar cualquier empresa."""
-    partes = []
+    partes = [f"Sector: {sector}"]
     roic = _v(d.get("ROIC (%)"))
+    roe = _v(d.get("ROE (%)"))
+    roa = _v(d.get("ROA (%)"))
     op_m = _v(d.get("Operating Margin (%)"))
     net_m = _v(d.get("Margen Neto (%)"))
     cc = _v(d.get("Cash Conversion"))
@@ -69,6 +187,8 @@ def _formatear_snapshot_indicadores(d):
     rev_c = _v(d.get("Revenue CAGR (%)"))
 
     if roic is not None: partes.append(f"ROIC: {roic*100:.1f}%")
+    if roe is not None: partes.append(f"ROE: {roe*100:.1f}%")
+    if roa is not None: partes.append(f"ROA: {roa*100:.2f}%")
     if op_m is not None: partes.append(f"Mg.Op: {op_m*100:.1f}%")
     if net_m is not None: partes.append(f"Mg.Neto: {net_m*100:.1f}%")
     if cc is not None: partes.append(f"CashConv: {cc:.2f}x")
@@ -79,19 +199,21 @@ def _formatear_snapshot_indicadores(d):
     if cr is not None: partes.append(f"Curr.Ratio: {cr:.2f}x")
     if rev_c is not None: partes.append(f"Rev CAGR: {rev_c*100:+.1f}%")
 
-    return " · ".join(partes) if partes else "Sin datos contables suficientes"
+    return " · ".join(partes)
 
-def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
+def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None):
     """
-    Opción 2 (Filtro Híbrido) con Re-escalado Proporcional por Datos Disponibles:
-      - Nivel 1 (Calidad, Caja y Solvencia): Eliminatorio estricto. Puntaje re-escalado a 40 pts
-        según los indicadores realmente disponibles (no penaliza con 0 la ausencia de dato).
-      - Nivel 2 (Tracción y Valoración DCF): Flexible (no expulsa empresas de calidad por precio).
-        Puntaje re-escalado a 40 pts según los indicadores disponibles.
-      - Nivel 3 (Asignación de Capital y Contexto): Re-escalado a 20 pts.
+    Embudo Fundamental de 3 Niveles con Perfiles Sectoriales y Penalización Proporcional por Cobertura:
+      - Nivel 1 (Calidad, Caja y Solvencia): Eliminatorio adaptado al sector.
+      - Nivel 2 (Tracción y Valoración): Flexible por múltiplos y DCF.
+      - Nivel 3 (Asignación de Capital y Contexto): Sin puntos gratuitos.
+      - Cobertura Explícita (Opción B): Cada nivel multiplica su rendimiento relativo por
+        (indicadores_disponibles / indicadores_aplicables_al_sector) para que la falta de datos
+        nunca otorgue ventaja frente a empresas transparentes.
     """
     es_agresivo = "Agresivo" in modo_estrategia
     mapa = {d["Ticker"]: d for d in df_fun}
+    mapa_sectores = mapa_sectores or {}
     aprobados = []
     descartados = []
 
@@ -100,12 +222,18 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         if not d:
             continue
 
+        sector = mapa_sectores.get(t) or d.get("Sector") or "General"
+        perfil = _obtener_perfil_sector(sector)
+        es_fin = perfil["es_financiero"]
+
         # =========================================================
-        # NIVEL 1: CALIDAD, CAJA Y SOLVENCIA (ELIMINATORIO ESTRICTO)
+        # NIVEL 1: CALIDAD, CAJA Y SOLVENCIA (SEGÚN PERFIL SECTORIAL)
         # =========================================================
         razones_n1 = []
         roic = _v(d.get("ROIC (%)"))
         tend_roic = str(d.get("Tendencia ROIC", "-"))
+        roe = _v(d.get("ROE (%)"))
+        roa = _v(d.get("ROA (%)"))
         op_m = _v(d.get("Operating Margin (%)"))
         net_m = _v(d.get("Margen Neto (%)"))
         cash_conv = _v(d.get("Cash Conversion"))
@@ -115,165 +243,252 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
         nd_ebitda = _v(d.get("Net Debt / EBITDA"))
         curr_r = _v(d.get("Current Ratio"))
 
-        # 1.1 Rentabilidad y Creación de Valor
-        if roic is not None and roic < 0.06:
-            razones_n1.append(f"ROIC bajo ({roic*100:.1f}% < 6%)")
-        if op_m is not None and op_m < 0.03:
-            razones_n1.append(f"Margen operativo débil ({op_m*100:.1f}%)")
+        # Filtros eliminatorios diferenciados por sector
         if net_m is not None and net_m < 0:
             razones_n1.append(f"Pérdidas netas ({net_m*100:.1f}%)")
 
-        # 1.2 Generación y Calidad de Caja
-        if fcf_yield is not None and fcf_yield < -0.02:
-            razones_n1.append(f"Quema de caja libre (FCF Yield {fcf_yield*100:.1f}%)")
-        if cash_conv is not None and cash_conv < 0.55:
-            razones_n1.append(f"Baja conversión a caja ({cash_conv:.2f}x < 0.55x)")
-        if dilucion is not None and dilucion > 0.06:
-            razones_n1.append(f"Dilución excesiva (+{dilucion*100:.1f}%)")
+        if es_fin:
+            if perfil["roe_min"] is not None and roe is not None and roe < perfil["roe_min"]:
+                razones_n1.append(f"ROE bancario bajo ({roe*100:.1f}% < {perfil['roe_min']*100:.0f}%)")
+            if perfil["roa_min"] is not None and roa is not None and roa < perfil["roa_min"]:
+                razones_n1.append(f"ROA bajo ({roa*100:.2f}% < {perfil['roa_min']*100:.1f}%)")
+        else:
+            if perfil["roic_min"] is not None and roic is not None and roic < perfil["roic_min"]:
+                razones_n1.append(f"ROIC bajo para {sector} ({roic*100:.1f}% < {perfil['roic_min']*100:.1f}%)")
+            if perfil["op_margin_min"] is not None and op_m is not None and op_m < perfil["op_margin_min"]:
+                razones_n1.append(f"Margen operativo débil ({op_m*100:.1f}% < {perfil['op_margin_min']*100:.1f}%)")
+            if fcf_yield is not None and fcf_yield < -0.02:
+                razones_n1.append(f"Quema de caja libre (FCF Yield {fcf_yield*100:.1f}%)")
+            if perfil["cash_conv_min"] is not None and cash_conv is not None and cash_conv < perfil["cash_conv_min"]:
+                razones_n1.append(f"Baja conversión a caja ({cash_conv:.2f}x < {perfil['cash_conv_min']:.2f}x)")
+            if perfil["int_cov_min"] is not None and int_cov is not None and int_cov < perfil["int_cov_min"]:
+                razones_n1.append(f"Cobertura de intereses crítica ({int_cov:.2f}x < {perfil['int_cov_min']:.1f}x)")
 
-        # 1.3 Supervivencia Financiera
-        if int_cov is not None and int_cov < 2.0:
-            razones_n1.append(f"Cobertura de intereses crítica ({int_cov:.2f}x < 2.0x)")
-        limite_deuda = 3.5 if es_agresivo else 2.5
-        if nd_ebitda is not None and nd_ebitda > limite_deuda:
-            razones_n1.append(f"Deuda neta elevada ({nd_ebitda:.2f}x > {limite_deuda}x)")
-        if curr_r is not None and curr_r < 0.85:
-            razones_n1.append(f"Liquidez corriente ajustada ({curr_r:.2f}x < 0.85x)")
+            lim_deuda = perfil["deuda_ebitda_max_agr"] if es_agresivo else perfil["deuda_ebitda_max_def"]
+            if lim_deuda is not None and nd_ebitda is not None and nd_ebitda > lim_deuda:
+                razones_n1.append(f"Deuda neta elevada para {sector} ({nd_ebitda:.2f}x > {lim_deuda:.1f}x)")
+            if perfil["curr_ratio_min"] is not None and curr_r is not None and curr_r < perfil["curr_ratio_min"]:
+                razones_n1.append(f"Liquidez corriente ajustada ({curr_r:.2f}x < {perfil['curr_ratio_min']:.2f}x)")
+
+        if perfil["dilucion_max"] is not None and dilucion is not None and dilucion > perfil["dilucion_max"]:
+            razones_n1.append(f"Dilución excesiva (+{dilucion*100:.1f}% > {perfil['dilucion_max']*100:.0f}%)")
 
         if razones_n1:
-            snapshot = _formatear_snapshot_indicadores(d)
-            motivo_completo = f"❌ {' | '.join(razones_n1[:3])}  ||  📊 Indicadores: [{snapshot}]"
+            snapshot = _formatear_snapshot_indicadores(d, sector=sector)
+            motivo_completo = f"❌ {' | '.join(razones_n1[:3])}  ||  📊 [{snapshot}]"
             descartados.append({
                 "Ticker": t,
                 "Empresa": d.get("Empresa", t),
+                "Sector": sector,
                 "Nivel": "Nivel 1 (Calidad/Caja/Solvencia)",
                 "Motivo": motivo_completo
             })
             continue
 
-        # Puntaje Nivel 1 Re-escalado (sobre indicadores disponibles -> 0 a 40 pts)
-        n1_ganados, n1_posibles = 0.0, 0.0
-
-        if roic is not None:
-            n1_posibles += 12.0
-            n1_ganados += min(12.0, max(0.0, (roic / 0.20) * 10.0))
-        if tend_roic != "-":
-            n1_posibles += 3.0
-            if "Expansión" in tend_roic: n1_ganados += 3.0
-            elif "Estable" in tend_roic: n1_ganados += 1.5
-        if op_m is not None:
-            n1_posibles += 7.0
-            if op_m > 0.05:
-                n1_ganados += min(7.0, (op_m / 0.25) * 7.0)
-        if cash_conv is not None:
-            n1_posibles += 6.0
-            if cash_conv >= 0.90: n1_ganados += 6.0
-            elif cash_conv >= 0.75: n1_ganados += 4.0
-            elif cash_conv >= 0.55: n1_ganados += 2.0
-        if int_cov is not None:
-            n1_posibles += 6.0
-            if int_cov >= 5.0: n1_ganados += 6.0
-            elif int_cov >= 3.0: n1_ganados += 3.5
-            else: n1_ganados += 1.5
-        if nd_ebitda is not None:
-            n1_posibles += 6.0
-            if nd_ebitda <= 1.5: n1_ganados += 6.0
-            elif nd_ebitda <= 2.5: n1_ganados += 3.5
-            else: n1_ganados += 1.5
-
-        score_n1 = (n1_ganados / n1_posibles) * 40.0 if n1_posibles > 0 else 20.0
-
         # =========================================================
-        # NIVEL 2: TRACCIÓN Y VALORACIÓN HÍBRIDA RE-ESCALADA (0 a 40 pts)
+        # PUNTUACIÓN CON COBERTURA EXPLÍCITA (SIN PREMIO POR DATOS FALTANTES)
         # =========================================================
+        disp_total, apl_total = 0, 0
+
+        # --- Puntaje Nivel 1 (máx 40 pts) ---
+        n1_ganados, n1_disp_max, n1_techo_sector = 0.0, 0.0, 0.0
+
+        if es_fin:
+            # Perfil Financiero: ROE (16), ROA (12), Margen Neto (12) = 40 pts
+            n1_techo_sector = 40.0
+            apl_total += 3
+            if roe is not None:
+                disp_total += 1
+                n1_disp_max += 16.0
+                n1_ganados += min(16.0, max(0.0, (roe / 0.18) * 14.0))
+            if roa is not None:
+                disp_total += 1
+                n1_disp_max += 12.0
+                n1_ganados += min(12.0, max(0.0, (roa / 0.015) * 10.0))
+            if net_m is not None:
+                disp_total += 1
+                n1_disp_max += 12.0
+                n1_ganados += min(12.0, max(0.0, (net_m / 0.28) * 10.0))
+        else:
+            # Perfil No Financiero: ROIC (12), Tendencia ROIC (3), Mg Op (7), Cash Conv (6), Int Cov (6), Deuda/EBITDA (6) = 40 pts
+            n1_techo_sector = 40.0
+            apl_total += 6
+            if roic is not None:
+                disp_total += 1
+                n1_disp_max += 12.0
+                ref_roic = 0.12 if sector in ("Utilities", "Real Estate") else 0.20
+                n1_ganados += min(12.0, max(0.0, (roic / ref_roic) * 10.0))
+            if tend_roic != "-":
+                disp_total += 1
+                n1_disp_max += 3.0
+                if "Expansión" in tend_roic: n1_ganados += 3.0
+                elif "Estable" in tend_roic: n1_ganados += 1.5
+            if op_m is not None:
+                disp_total += 1
+                n1_disp_max += 7.0
+                if op_m > 0.02:
+                    n1_ganados += min(7.0, (op_m / 0.25) * 7.0)
+            if cash_conv is not None:
+                disp_total += 1
+                n1_disp_max += 6.0
+                if cash_conv >= 0.90: n1_ganados += 6.0
+                elif cash_conv >= 0.75: n1_ganados += 4.0
+                elif cash_conv >= 0.55: n1_ganados += 2.0
+            if int_cov is not None:
+                disp_total += 1
+                n1_disp_max += 6.0
+                if int_cov >= 5.0: n1_ganados += 6.0
+                elif int_cov >= 3.0: n1_ganados += 3.5
+                else: n1_ganados += 1.5
+            if nd_ebitda is not None:
+                disp_total += 1
+                n1_disp_max += 6.0
+                lim_bajo = 3.5 if sector in ("Utilities", "Real Estate") else 1.5
+                lim_medio = 5.0 if sector in ("Utilities", "Real Estate") else 2.5
+                if nd_ebitda <= lim_bajo: n1_ganados += 6.0
+                elif nd_ebitda <= lim_medio: n1_ganados += 3.5
+                else: n1_ganados += 1.5
+
+        cob_n1 = (n1_disp_max / n1_techo_sector) if n1_techo_sector > 0 else 0.0
+        score_n1 = ((n1_ganados / n1_disp_max) * 40.0 * cob_n1) if n1_disp_max > 0 else 0.0
+
+        # --- Puntaje Nivel 2: Tracción y Valoración (máx 40 pts) ---
         rev_cagr = _v(d.get("Revenue CAGR (%)"))
         eps_cagr = _v(d.get("EPS CAGR (%)"))
         fcf_cagr = _v(d.get("FCF CAGR (%)"))
         fwd_pe = _v(d.get("Forward P/E"))
+        per_val = _v(d.get("PER"))
         ev_ebitda = _v(d.get("EV/EBITDA"))
         peg = _v(d.get("PEG Ratio"))
 
         beta = _v(d.get("Beta"))
         wacc_est = 0.043 + (beta if beta and 0.4 <= beta <= 2.2 else 1.0) * 0.052
-        dcf = calcular_dcf_3_escenarios(d, wacc_base=wacc_est)
+        dcf = None if es_fin else calcular_dcf_3_escenarios(d, wacc_base=wacc_est)
 
-        n2_ganados, n2_posibles = 0.0, 0.0
+        n2_ganados, n2_disp_max = 0.0, 0.0
+        if es_fin:
+            # En financieras: Rev CAGR (10), EPS CAGR (10), Forward P/E (10), PER (5), PEG (5) = 40 pts
+            n2_techo_sector = 40.0
+            apl_total += 5
+            if rev_cagr is not None:
+                disp_total += 1
+                n2_disp_max += 10.0
+                if rev_cagr > 0.02: n2_ganados += min(10.0, rev_cagr * 65.0)
+            if eps_cagr is not None:
+                disp_total += 1
+                n2_disp_max += 10.0
+                if eps_cagr > 0.03: n2_ganados += min(10.0, eps_cagr * 60.0)
+            if fwd_pe is not None and fwd_pe > 0:
+                disp_total += 1
+                n2_disp_max += 10.0
+                if fwd_pe <= 12.0: n2_ganados += 10.0
+                elif fwd_pe <= 16.0: n2_ganados += 6.0
+                elif fwd_pe <= 20.0: n2_ganados += 3.0
+            if per_val is not None and per_val > 0:
+                disp_total += 1
+                n2_disp_max += 5.0
+                if per_val <= 13.0: n2_ganados += 5.0
+                elif per_val <= 18.0: n2_ganados += 3.0
+            if peg is not None and peg > 0:
+                disp_total += 1
+                n2_disp_max += 5.0
+                if peg <= 1.2: n2_ganados += 5.0
+                elif peg <= 2.0: n2_ganados += 2.5
+        else:
+            # No financieras: Rev CAGR (8), EPS CAGR (7), FCF CAGR (5), FCF Yield (6), EV/EBITDA (4), Fwd PE (4), PEG (4), DCF (6) = 44 pts
+            n2_techo_sector = 44.0
+            apl_total += 8
+            if rev_cagr is not None:
+                disp_total += 1
+                n2_disp_max += 8.0
+                if rev_cagr > 0.02: n2_ganados += min(8.0, rev_cagr * 55.0)
+            if eps_cagr is not None:
+                disp_total += 1
+                n2_disp_max += 7.0
+                if eps_cagr > 0.03: n2_ganados += min(7.0, eps_cagr * 45.0)
+            if fcf_cagr is not None:
+                disp_total += 1
+                n2_disp_max += 5.0
+                if fcf_cagr > 0.03: n2_ganados += min(5.0, fcf_cagr * 40.0)
+            if fcf_yield is not None:
+                disp_total += 1
+                n2_disp_max += 6.0
+                if fcf_yield > 0.01: n2_ganados += min(6.0, fcf_yield * 110.0)
+            if ev_ebitda is not None and ev_ebitda > 0:
+                disp_total += 1
+                n2_disp_max += 4.0
+                if ev_ebitda < 14: n2_ganados += 4.0
+                elif ev_ebitda < 20: n2_ganados += 2.0
+            if fwd_pe is not None and fwd_pe > 0:
+                disp_total += 1
+                n2_disp_max += 4.0
+                lim_pe = 24 if es_agresivo else 18
+                if fwd_pe < lim_pe: n2_ganados += 4.0
+                elif fwd_pe < lim_pe * 1.4: n2_ganados += 2.0
+            if peg is not None and peg > 0:
+                disp_total += 1
+                n2_disp_max += 4.0
+                if peg <= 1.2: n2_ganados += 4.0
+                elif peg <= 2.0: n2_ganados += 2.0
+            if dcf is not None:
+                disp_total += 1
+                n2_disp_max += 6.0
+                ms = dcf["margen_seguridad"]
+                if ms >= 15.0: n2_ganados += 6.0
+                elif ms >= 0.0: n2_ganados += 4.0
+                elif ms >= -20.0: n2_ganados += 2.0
 
-        if rev_cagr is not None:
-            n2_posibles += 8.0
-            if rev_cagr > 0.02:
-                n2_ganados += min(8.0, rev_cagr * 55.0)
-        if eps_cagr is not None:
-            n2_posibles += 7.0
-            if eps_cagr > 0.03:
-                n2_ganados += min(7.0, eps_cagr * 45.0)
-        if fcf_cagr is not None:
-            n2_posibles += 5.0
-            if fcf_cagr > 0.03:
-                n2_ganados += min(5.0, fcf_cagr * 40.0)
-        if fcf_yield is not None:
-            n2_posibles += 6.0
-            if fcf_yield > 0.01:
-                n2_ganados += min(6.0, fcf_yield * 110.0)
-        if ev_ebitda is not None and ev_ebitda > 0:
-            n2_posibles += 4.0
-            if ev_ebitda < 14: n2_ganados += 4.0
-            elif ev_ebitda < 20: n2_ganados += 2.0
-        if fwd_pe is not None and fwd_pe > 0:
-            n2_posibles += 4.0
-            lim_pe = 24 if es_agresivo else 18
-            if fwd_pe < lim_pe: n2_ganados += 4.0
-            elif fwd_pe < lim_pe * 1.4: n2_ganados += 2.0
-        if peg is not None and peg > 0:
-            n2_posibles += 4.0
-            if peg <= 1.2: n2_ganados += 4.0
-            elif peg <= 2.0: n2_ganados += 2.0
-        if dcf is not None:
-            n2_posibles += 6.0
-            ms = dcf["margen_seguridad"]
-            if ms >= 15.0: n2_ganados += 6.0
-            elif ms >= 0.0: n2_ganados += 4.0
-            elif ms >= -20.0: n2_ganados += 2.0
+        cob_n2 = (n2_disp_max / n2_techo_sector) if n2_techo_sector > 0 else 0.0
+        score_n2 = ((n2_ganados / n2_disp_max) * 40.0 * cob_n2) if n2_disp_max > 0 else 0.0
 
-        score_n2 = (n2_ganados / n2_posibles) * 40.0 if n2_posibles > 0 else 20.0
-
-        # =========================================================
-        # NIVEL 3: ASIGNACIÓN DE CAPITAL Y CONTEXTO RE-ESCALADO (0 a 20 pts)
-        # =========================================================
-        n3_ganados, n3_posibles = 4.0, 6.0  # Base institucional por solidez
+        # --- Puntaje Nivel 3: Asignación de Capital y Contexto (máx 20 pts, SIN puntos gratis) ---
+        n3_ganados, n3_disp_max = 0.0, 0.0
         payout = _v(d.get("Payout Ratio (%)"))
         div_y = _v(d.get("Div Yield (%)"))
         short_i = _v(d.get("Short Interest (%)"))
         upside = _v(d.get("Upside (%)"))
 
+        n3_techo_sector = 14.0 if es_agresivo else 18.0
+        apl_total += 4 if es_agresivo else 5
+
         if dilucion is not None:
-            n3_posibles += 4.0
+            disp_total += 1
+            n3_disp_max += 4.0
             if dilucion < -0.005: n3_ganados += 4.0
             elif dilucion <= 0.015: n3_ganados += 2.5
         if payout is not None:
-            n3_posibles += 3.0
+            disp_total += 1
+            n3_disp_max += 3.0
             if 0 <= payout <= 0.65: n3_ganados += 3.0
             elif payout <= 0.85: n3_ganados += 1.5
-        if not es_agresivo and div_y is not None:
-            n3_posibles += 4.0
-            if div_y >= 0.025: n3_ganados += 4.0
-            elif div_y >= 0.012: n3_ganados += 2.0
+        if not es_agresivo:
+            if div_y is not None:
+                disp_total += 1
+                n3_disp_max += 4.0
+                if div_y >= 0.025: n3_ganados += 4.0
+                elif div_y >= 0.012: n3_ganados += 2.0
         if upside is not None:
-            n3_posibles += 4.0
+            disp_total += 1
+            n3_disp_max += 4.0
             if upside >= 0.15: n3_ganados += 4.0
             elif upside > 0.0: n3_ganados += 2.0
         if short_i is not None:
-            n3_posibles += 3.0
+            disp_total += 1
+            n3_disp_max += 3.0
             if short_i < 0.05: n3_ganados += 3.0
             elif short_i < 0.10: n3_ganados += 1.5
 
-        score_n3 = (n3_ganados / n3_posibles) * 20.0 if n3_posibles > 0 else 10.0
+        cob_n3 = (n3_disp_max / n3_techo_sector) if n3_techo_sector > 0 else 0.0
+        score_n3 = ((n3_ganados / n3_disp_max) * 20.0 * cob_n3) if n3_disp_max > 0 else 0.0
 
+        cobertura_pct = round((disp_total / apl_total) * 100.0, 0) if apl_total > 0 else 0.0
         score_total = round(min(100.0, max(0.0, score_n1 + score_n2 + score_n3)), 1)
 
         aprobados.append({
             "Ticker": t,
             "Empresa": d.get("Empresa", t),
+            "Sector": sector,
+            "CoberturaPct": int(cobertura_pct),
             "ScoreTotal": score_total,
             "ScoreN1": round(score_n1, 1),
             "ScoreN2": round(score_n2, 1),
@@ -282,10 +497,10 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia):
             "Datos": d
         })
 
-    top5 = sorted(aprobados, key=lambda x: (x["ScoreTotal"], x["ScoreN1"], x["ScoreN2"]), reverse=True)[:5]
+    top5 = sorted(aprobados, key=lambda x: (x["ScoreTotal"], x["CoberturaPct"], x["ScoreN1"]), reverse=True)[:5]
     return top5, descartados
 
-def calcular_puntajes(df_fun, lista_tickers, modo_estrategia):
+def calcular_puntajes(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None):
     df_raw = pd.DataFrame(df_fun)
     if df_raw.empty:
         return pd.DataFrame(), pd.DataFrame(), [], []
@@ -293,30 +508,31 @@ def calcular_puntajes(df_fun, lista_tickers, modo_estrategia):
     df_total = df_raw.set_index("Ticker").T
     es_agresivo = "Agresivo" in modo_estrategia
 
+    # Umbrales de referencia unificados con las reglas reales del embudo
     filas_comp = [
         ("Empresa", "-"),
-        ("ROIC (%)", "> 12%"),
-        ("Tendencia ROIC", "Expansión"),
-        ("Gross Margin (%)", "> 40%" if es_agresivo else "> 30%"),
-        ("Operating Margin (%)", "> 15%"),
-        ("Margen Neto (%)", "> 10%"),
-        ("ROE (%)", "> 15%"),
-        ("ROA (%)", "> 6%"),
-        ("Cash Conversion", ">= 1.00x"),
-        ("FCF Yield (%)", "> 2%" if es_agresivo else "> 4%"),
-        ("Dilución Acciones (%)", "< 2.0%"),
-        ("Interest Coverage", "> 5.00x"),
-        ("Net Debt / EBITDA", "< 2.50x" if es_agresivo else "< 1.50x"),
+        ("ROIC (%)", "> 6% (Ideal > 12%)"),
+        ("Tendencia ROIC", "Expansión / Estable"),
+        ("Gross Margin (%)", "> 35%" if es_agresivo else "> 25%"),
+        ("Operating Margin (%)", "> 3% (Ideal > 15%)"),
+        ("Margen Neto (%)", "> 0% (Ideal > 10%)"),
+        ("ROE (%)", "> 8% (Bancos) / > 15%"),
+        ("ROA (%)", "> 0.7% (Bancos) / > 6%"),
+        ("Cash Conversion", ">= 0.55x (Ideal >= 0.90x)"),
+        ("FCF Yield (%)", "> -2% (Ideal > 2%)" if es_agresivo else "> -2% (Ideal > 4%)"),
+        ("Dilución Acciones (%)", "< 6.0% (Ideal < 1.5%)"),
+        ("Interest Coverage", "> 2.00x (Ideal > 5.00x)"),
+        ("Net Debt / EBITDA", "< 3.50x (Util < 6.5x)" if es_agresivo else "< 2.50x (Util < 5.5x)"),
         ("Debt/Equity", "< 1.50x" if es_agresivo else "< 1.00x"),
-        ("Current Ratio", "> 1.20x" if es_agresivo else "> 1.50x"),
+        ("Current Ratio", "> 0.85x (Ideal > 1.20x)" if es_agresivo else "> 0.85x (Ideal > 1.50x)"),
         ("Quick Ratio", "> 1.00x"),
-        ("Revenue CAGR (%)", "> 8%"),
-        ("EPS CAGR (%)", "> 10%"),
-        ("FCF CAGR (%)", "> 8%"),
+        ("Revenue CAGR (%)", "> 2% (Ideal > 8%)"),
+        ("EPS CAGR (%)", "> 3% (Ideal > 10%)"),
+        ("FCF CAGR (%)", "> 3% (Ideal > 8%)"),
         ("PER", "-"),
-        ("Div Yield (%)", "-" if es_agresivo else "> 2.5%"),
-        ("Payout Ratio (%)", "< 70%"),
-        ("Short Interest (%)", "< 10%")
+        ("Div Yield (%)", "-" if es_agresivo else "> 1.2% (Ideal > 2.5%)"),
+        ("Payout Ratio (%)", "< 85% (Ideal < 65%)"),
+        ("Short Interest (%)", "< 10% (Ideal < 5%)")
     ]
 
     datos_comp = {}
@@ -328,6 +544,6 @@ def calcular_puntajes(df_fun, lista_tickers, modo_estrategia):
             datos_comp[metrica] = fila_dict
 
     df_comp = pd.DataFrame.from_dict(datos_comp, orient="index")
-    top5, descartados = evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia)
+    top5, descartados = evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sectores=mapa_sectores)
 
     return df_total, df_comp, top5, descartados
