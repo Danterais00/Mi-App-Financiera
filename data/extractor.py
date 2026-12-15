@@ -411,7 +411,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec_math"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholder_yield"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -548,6 +548,43 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec
         elif fcf_ttm is None and sec_data and sec_data.get("fcf_s") is not None:
             fcf_ttm = float(sec_data["fcf_s"].iloc[0])
 
+        # Stock-Based Compensation (SBC) TTM -> Anual -> SEC EDGAR
+        sbc_s_ttm = _buscar_fila(df_cf, ["Stock Based Compensation", "Share Based Compensation"])
+        sbc_ttm = abs(float(sbc_s_ttm.head(4).sum())) if sbc_s_ttm is not None and len(sbc_s_ttm) >= 1 else None
+        if sbc_ttm is None:
+            sbc_y_s = _buscar_fila(df_cf_y, ["Stock Based Compensation", "Share Based Compensation"])
+            if sbc_y_s is not None and not sbc_y_s.empty:
+                sbc_ttm = abs(float(sbc_y_s.iloc[0]))
+            elif sec_data:
+                # Intentar extraer ShareBasedCompensation si existe en facts
+                sbc_ttm = 0.0
+        if sbc_ttm is None:
+            sbc_ttm = 0.0
+
+        # Recompras Netas de Acciones (Buybacks) y Dividendos Pagados en Efectivo
+        rep_s_ttm = _buscar_fila(df_cf, ["Repurchase Of Capital Stock", "Common Stock Repurchased", "Net Common Stock Issuance"])
+        buybacks_ttm = None
+        if rep_s_ttm is not None and len(rep_s_ttm) >= 1:
+            # En Yahoo cashflow, las recompras suelen venir como salida negativa
+            val_rep = float(rep_s_ttm.head(4).sum())
+            if val_rep < 0:
+                buybacks_ttm = abs(val_rep)
+        if buybacks_ttm is None:
+            rep_y_s = _buscar_fila(df_cf_y, ["Repurchase Of Capital Stock", "Common Stock Repurchased"])
+            if rep_y_s is not None and not rep_y_s.empty and float(rep_y_s.iloc[0]) < 0:
+                buybacks_ttm = abs(float(rep_y_s.iloc[0]))
+
+        div_paid_ttm = None
+        div_cf_ttm_s = _buscar_fila(df_cf, ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+        if div_cf_ttm_s is not None and len(div_cf_ttm_s) >= 1:
+            div_paid_ttm = abs(float(div_cf_ttm_s.head(4).sum()))
+        if div_paid_ttm is None:
+            div_cf_y_s = _buscar_fila(df_cf_y, ["Cash Dividends Paid", "Common Stock Dividend Paid"])
+            if div_cf_y_s is not None and not div_cf_y_s.empty:
+                div_paid_ttm = abs(float(div_cf_y_s.iloc[0]))
+            elif sec_data and sec_data.get("div_paid_s") is not None:
+                div_paid_ttm = abs(float(sec_data["div_paid_s"].iloc[0]))
+
         # --- BALANCE TRIMESTRAL CON RESPALDO ANUAL Y SEC EDGAR ---
         bs_ref = df_bs if (df_bs is not None and not df_bs.empty) else df_bs_y
         eq_s = _buscar_fila(bs_ref, ["Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity"])
@@ -620,7 +657,9 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec
 
         cash_conv = None
         if ocf_ttm is not None and ni_ttm and ni_ttm > 0:
-            cash_conv = ocf_ttm / ni_ttm
+            # Descuenta SBC para evitar inflación artificial de caja en empresas tech
+            ocf_adj = ocf_ttm - (sbc_ttm or 0.0)
+            cash_conv = ocf_adj / ni_ttm
 
         int_cov = None
         if ebit_ttm is not None and int_ttm and int_ttm > 0:
@@ -747,14 +786,22 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec
             roa_val = fv.get("roa")
 
         fcf_info = info.get('freeCashflow')
-        if fcf_info is not None and not pd.isna(fcf_info):
-            fcf_trade = float(fcf_info) * fx_fin_to_trade
-        elif fcf_ttm is not None:
-            fcf_trade = fcf_ttm * fx_fin_to_trade
+        if fcf_ttm is not None:
+            fcf_bruto_trade = fcf_ttm * fx_fin_to_trade
+        elif fcf_info is not None and not pd.isna(fcf_info):
+            fcf_bruto_trade = float(fcf_info) * fx_fin_to_trade
         else:
-            fcf_trade = None
+            fcf_bruto_trade = None
 
+        sbc_trade = (sbc_ttm or 0.0) * fx_fin_to_trade
+        fcf_trade = (fcf_bruto_trade - sbc_trade) if fcf_bruto_trade is not None else None
         fcf_yield = (fcf_trade / mcap) if (fcf_trade is not None and mcap and mcap > 0) else None
+        sbc_pct_rev = ((sbc_ttm / rev_ttm) if (sbc_ttm and rev_ttm and rev_ttm > 0) else 0.0)
+
+        # Shareholder Yield = (Dividendos Pagados + Recompras Netas) / Market Cap
+        buyback_yield = ((buybacks_ttm * fx_fin_to_trade) / mcap) if (buybacks_ttm and mcap and mcap > 0) else 0.0
+        div_cash_yield = ((div_paid_ttm * fx_fin_to_trade) / mcap) if (div_paid_ttm and mcap and mcap > 0) else (div_yield_fiel or 0.0)
+        shareholder_yield = round(div_cash_yield + buyback_yield, 5) if (div_cash_yield > 0 or buyback_yield > 0) else div_yield_fiel
 
         de_val = (info.get('debtToEquity') / 100) if info.get('debtToEquity') is not None else None
         if de_val is None and debt is not None and equity and equity > 0:
@@ -774,7 +821,6 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec
         if qr_val is None:
             qr_val = fv.get("quick_ratio")
 
-        div_yield_fiel = _calcular_div_yield_fiel(accion, info, p_actual, fv.get("div_yield"))
 
         payout_val = info.get('payoutRatio') if info.get('payoutRatio') is not None else fv.get("payout")
         if payout_val is None and ni_ttm and ni_ttm > 0:
@@ -813,11 +859,11 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec
             "ROIC (%)": roic_val, "Tendencia ROIC": tendencia_roic,
             "Gross Margin (%)": gross_margin, "Operating Margin (%)": op_margin, "Margen Neto (%)": margen_neto,
             "ROE (%)": roe_val, "ROA (%)": roa_val,
-            "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "Dilución Acciones (%)": dilucion_yoy,
+            "Cash Conversion": cash_conv, "FCF Yield (%)": fcf_yield, "SBC / Ventas (%)": sbc_pct_rev, "Dilución Acciones (%)": dilucion_yoy,
             "Interest Coverage": int_cov, "Net Debt / EBITDA": net_debt_ebitda,
             "Debt/Equity": de_val, "Current Ratio": cr_val, "Quick Ratio": qr_val,
             "Revenue CAGR (%)": rev_cagr, "EPS CAGR (%)": eps_cagr, "FCF CAGR (%)": fcf_cagr,
-            "Div Yield (%)": div_yield_fiel,
+            "Div Yield (%)": div_yield_fiel, "Shareholder Yield (%)": shareholder_yield,
             "Payout Ratio (%)": payout_val, "Short Interest (%)": short_val
         })
 
