@@ -86,7 +86,21 @@ TOOLTIPS = {
     "CEDEAR Ratio": "Cantidad de CEDEARs necesarios para equivaler a 1 acción subyacente en EE.UU.",
     "CCL Implícito ($)": "Tipo de cambio implícito pagado al comprar el CEDEAR en pesos respecto al subyacente en USD.",
     "Prima CCL (%)": "Sobreprecio (+) o descuento (-) del CCL implícito del CEDEAR frente al dólar CCL de referencia.",
-    "Liquidez BYMA (M ARS)": "Monto efectivo operado en la rueda local de BYMA (millones de ARS). Menor a $30M indica baja liquidez local."
+    "Liquidez BYMA (M ARS)": "Monto efectivo operado en la rueda local de BYMA (millones de ARS). Menor a $30M indica baja liquidez local.",
+    "Tendencia Semanal": "Método Weinstein (SMA 30 semanas): Etapa 2 Alcista es ideal para acumular; Etapa 4 Bajista sugiere evitar.",
+    "Posición Corto/Mediano Plazo": "Distancia del precio actual frente a EMA 21d y SMA 50d. Un retroceso moderado (-2% a -5%) en tendencia alcista suele dar buen punto de entrada.",
+    "Posición Largo Plazo (SMA 200d)": "Distancia frente al promedio de 200 ruedas. Entre 0% y +10% sobre SMA 200d indica tendencia alcista sana sin sobreextensión.",
+    "Distancia Máximo Histórico": "Cuánto cayó o cuán cerca está el activo respecto de su récord histórico (ATH) en USD.",
+    "Momentum (RSI + MACD)": "RSI < 35 indica sobreventa (posible rebote); RSI > 70 indica sobrecompra. MACD Alcista confirma giro positivo del impulso.",
+    "Fuerza Tendencia (DMI / ADX)": "El ADX mide la intensidad de la tendencia (0-100): >= 25 es tendencia con fuerza; 20-24 moderada/estable; < 20 lateral sin fuerza.",
+    "Volumen Hoy vs. Promedio": "Compara el volumen operado hoy contra el promedio de las últimas 20 ruedas (1.00x = normal). Volumen bajo en caídas indica ausencia de venta fuerte.",
+    "Estructura (18 meses)": "Detecta patrones horizontales de los últimos 18 meses (Doble/Triple Piso o Techo) y apoyos dinámicos en medias móviles.",
+    "Corrección Fibonacci (18m)": "Retrocesos (38.2%, 50%, 61.8%) y extensiones (127.2%, 161.8%) sobre el impulso mayor de los últimos 18 meses.",
+    "Piso Clave USD (CEDEAR ARS)": "Soporte técnico más cercano en USD y su equivalente estimado en pesos por CEDEAR al CCL actual.",
+    "Próximo Techo USD (CEDEAR ARS)": "Resistencia u objetivo técnico superior en USD y su equivalente estimado en pesos por CEDEAR.",
+    "Relación Beneficio / Riesgo": "Cuántos dólares de ganancia potencial hasta el techo hay por cada $1 USD de riesgo hasta el Stop ATR.",
+    "Puntaje de Entrada (0-100)": "Nota compuesta de Tendencia (30), Momentum (25), Fuerza ADX (20), Fuerza Relativa vs S&P 500 (15) y Beneficio/Riesgo (10).",
+    "Conclusión / Qué Hacer": "Síntesis accionable para mediano y largo plazo combinando estructura USD, momentum y prima CCL local."
 }
 
 def formatear_moneda(n):
