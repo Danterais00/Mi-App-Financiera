@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_decision_engine"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_5_readable_technical_table_adx_labels"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1021,11 +1021,11 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_deci
                         di_plus_val = round(float(plus_di_s.iloc[-1]), 1)
                         di_minus_val = round(float(minus_di_s.iloc[-1]), 1)
                         if adx_val >= 25.0:
-                            dmi_estado = f"Alcista Fuerte (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Bajista Fuerte (ADX {adx_val:.0f})"
+                            dmi_estado = f"Tendencia alcista con fuerza (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Tendencia bajista con fuerza (ADX {adx_val:.0f})"
                         elif adx_val >= 20.0:
-                            dmi_estado = f"Alcista Moderado (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Bajista Moderado (ADX {adx_val:.0f})"
+                            dmi_estado = f"Tendencia alcista moderada / estable (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Tendencia bajista moderada (ADX {adx_val:.0f})"
                         else:
-                            dmi_estado = f"Lateral / Sin Fuerza (ADX {adx_val:.0f})"
+                            dmi_estado = f"Sin fuerza / lateralizando (ADX {adx_val:.0f})"
 
                 # 5. Volumen Relativo (RVOL 20d)
                 if not vol_s.empty and len(vol_s) >= 20:
@@ -1271,14 +1271,18 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_deci
                     else: pts_rr = 2.0
 
                 entry_score = int(round(min(100.0, max(0.0, pts_tend + pts_mom + pts_dmi + pts_rs + pts_rr))))
+                entry_breakdown = (
+                    f"Tendencia {int(round(pts_tend))}/30 · Momentum {int(round(pts_mom))}/25 · "
+                    f"Fuerza ADX {int(round(pts_dmi))}/20 · Rel. SPY {int(round(pts_rs))}/15 · Benef./Riesgo {int(round(pts_rr))}/10"
+                )
                 if entry_score >= 78:
-                    entry_label = "Favorable (Buen punto técnico)"
+                    entry_label = "Muy bueno para acumular"
                 elif entry_score >= 62:
-                    entry_label = "Interesante (Zona razonable)"
+                    entry_label = "Bueno para acumular por tramos"
                 elif entry_score >= 45:
-                    entry_label = "Neutral (Esperar confirmación)"
+                    entry_label = "Neutral — esperar confirmación"
                 else:
-                    entry_label = "Desfavorable (Extendido / Débil)"
+                    entry_label = "Desfavorable — evitar o esperar"
 
                 # 9. Propuesta Explicita de ENTRADA / MANTENER / SALIDA (Mediano y Largo Plazo)
                 es_alcista_est = ("Etapa 2" in tend_semanal) or (sma200_val is not None and p_actual > sma200_val)
@@ -1346,23 +1350,90 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_deci
         except Exception:
             pass
         
+        # Construir textos auto-explicativos (Lectura rápida en 5 segundos)
+        if dist_ema21 is not None and dist_sma50 is not None:
+            if -5.0 <= dist_sma50 <= 3.0:
+                txt_corto_med = f"Retroceso sano cerca de media ({dist_ema21:+.1f}% EMA21 / {dist_sma50:+.1f}% SMA50)"
+            elif dist_sma50 < -5.0:
+                txt_corto_med = f"Descuento fuerte bajo medias ({dist_ema21:+.1f}% EMA21 / {dist_sma50:+.1f}% SMA50)"
+            elif dist_sma50 > 12.0:
+                txt_corto_med = f"Extendido al alza ({dist_ema21:+.1f}% EMA21 / {dist_sma50:+.1f}% SMA50)"
+            else:
+                txt_corto_med = f"Sobre medias ({dist_ema21:+.1f}% EMA21 / {dist_sma50:+.1f}% SMA50)"
+        else:
+            txt_corto_med = "-"
+
+        if dist_sma is not None:
+            if 0.0 <= dist_sma <= 10.0:
+                txt_largo_200 = f"Zona óptima sobre piso largo plazo ({dist_sma:+.1f}% vs SMA200)"
+            elif dist_sma > 10.0:
+                txt_largo_200 = f"Alcista sobre SMA200 ({dist_sma:+.1f}%)"
+            elif -8.0 <= dist_sma < 0.0:
+                txt_largo_200 = f"Testeando piso largo plazo ({dist_sma:+.1f}% vs SMA200)"
+            else:
+                txt_largo_200 = f"Debajo de tendencia largo plazo ({dist_sma:+.1f}% vs SMA200)"
+        else:
+            txt_largo_200 = "-"
+
+        if dist_ath is not None:
+            if dist_ath >= -2.0:
+                txt_ath = f"En máximos históricos ({dist_ath:+.1f}% vs ATH)"
+            elif dist_ath >= -15.0:
+                txt_ath = f"Corrección leve desde máximo ({dist_ath:+.1f}% vs ATH)"
+            else:
+                txt_ath = f"Descuento amplio desde máximo ({dist_ath:+.1f}% vs ATH)"
+        else:
+            txt_ath = "-"
+
+        if rsi_val is not None:
+            if rsi_val < 30.0:
+                txt_mom = f"Sobreventa RSI {rsi_val:.1f} · MACD {macd_estado}"
+            elif rsi_val <= 45.0:
+                txt_mom = f"Zona baja/oportunidad RSI {rsi_val:.1f} · MACD {macd_estado}"
+            elif rsi_val <= 68.0:
+                txt_mom = f"Neutral RSI {rsi_val:.1f} · MACD {macd_estado}"
+            else:
+                txt_mom = f"Sobrecompra RSI {rsi_val:.1f} · MACD {macd_estado}"
+        else:
+            txt_mom = "-"
+
+        if rvol_val is not None:
+            if rvol_val >= 1.35:
+                txt_vol = f"Alto / interés institucional ({rvol_val:.2f}x del prom.)"
+            elif rvol_val >= 0.75:
+                txt_vol = f"Estable / normal ({rvol_val:.2f}x del prom.)"
+            else:
+                txt_vol = f"Bajo / sin presión vendedora ({rvol_val:.2f}x del prom.)"
+        else:
+            txt_vol = "-"
+
+        if rr_ratio is not None and stop_atr_usd is not None:
+            if rr_ratio >= 2.0:
+                txt_rr = f"Favorable: ganas ${rr_ratio:.2f} por cada $1 de riesgo (Stop ${stop_atr_usd:,.2f})"
+            elif rr_ratio >= 1.2:
+                txt_rr = f"Aceptable: ganas ${rr_ratio:.2f} por cada $1 de riesgo (Stop ${stop_atr_usd:,.2f})"
+            else:
+                txt_rr = f"Ajustado: ganas ${rr_ratio:.2f} por cada $1 de riesgo (Stop ${stop_atr_usd:,.2f})"
+        else:
+            txt_rr = "-"
+
         datos_tecnicos.append({
             "Ticker": ticker,
             "Empresa": nombre_empresa,
             "Tendencia Semanal": tend_semanal,
-            "Dist. EMA 21d / SMA 50d": f"{dist_ema21:+.1f}% / {dist_sma50:+.1f}%" if (dist_ema21 is not None and dist_sma50 is not None) else "-",
-            "Dist. Media 200d": dist_sma,
-            "Dist. Máx. Histórico": dist_ath,
-            "RSI (14d) / MACD": f"{rsi_val:.1f} · {macd_estado}" if rsi_val is not None else "-",
-            "DMI / ADX (14d)": dmi_estado,
-            "Volumen Rel. (RVOL)": f"{rvol_val:.2f}x" if rvol_val is not None else "-",
-            "Patrón / Nivel Clave": patron_chartista,
-            "Fibonacci (Retroceso / Ext.)": f"{fib_estado_str} (61.8% CEDEAR: ${fib_cedear_ars:,.0f})" if (fib_estado_str != "-" and fib_cedear_ars) else fib_estado_str,
-            "Soporte USD (CEDEAR ARS)": f"${soporte_usd:,.2f} (${soporte_cedear_ars:,.0f})" if (soporte_usd and soporte_cedear_ars) else (f"${soporte_usd:,.2f}" if soporte_usd else "-"),
-            "Resistencia USD (CEDEAR ARS)": f"${resistencia_usd:,.2f} (${resistencia_cedear_ars:,.0f})" if (resistencia_usd and resistencia_cedear_ars) else (f"${resistencia_usd:,.2f}" if resistencia_usd else "-"),
-            "Stop ATR / Riesgo-Benef.": f"${stop_atr_usd:,.2f} (1:{rr_ratio:.2f})" if (stop_atr_usd and rr_ratio is not None) else "-",
-            "Entry Score (0-100)": entry_score,
-            "Propuesta Acción": dictamen_tec
+            "Posición Corto/Mediano Plazo": txt_corto_med,
+            "Posición Largo Plazo (SMA 200d)": txt_largo_200,
+            "Distancia Máximo Histórico": txt_ath,
+            "Momentum (RSI + MACD)": txt_mom,
+            "Fuerza Tendencia (DMI / ADX)": dmi_estado,
+            "Volumen Hoy vs. Promedio": txt_vol,
+            "Estructura (18 meses)": patron_chartista,
+            "Corrección Fibonacci (18m)": f"{fib_estado_str} (61.8% CEDEAR: ${fib_cedear_ars:,.0f})" if (fib_estado_str != "-" and fib_cedear_ars) else fib_estado_str,
+            "Piso Clave USD (CEDEAR ARS)": f"${soporte_usd:,.2f} (${soporte_cedear_ars:,.0f})" if (soporte_usd and soporte_cedear_ars) else (f"${soporte_usd:,.2f}" if soporte_usd else "-"),
+            "Próximo Techo USD (CEDEAR ARS)": f"${resistencia_usd:,.2f} (${resistencia_cedear_ars:,.0f})" if (resistencia_usd and resistencia_cedear_ars) else (f"${resistencia_usd:,.2f}" if resistencia_usd else "-"),
+            "Relación Beneficio / Riesgo": txt_rr,
+            "Puntaje de Entrada (0-100)": f"{entry_score} / 100 — {entry_label}",
+            "Conclusión / Qué Hacer": dictamen_tec
         })
 
         icon_r, icon_e = '●', '●'
@@ -1417,6 +1488,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_4_fibonacci_deci
             "fib_estado_str": fib_estado_str,
             "rr_ratio": rr_ratio, "dictamen_tec": dictamen_tec,
             "entry_score": entry_score, "entry_label": entry_label,
+            "entry_breakdown": locals().get("entry_breakdown", ""),
             "chart_records": chart_records,
             "logo_url": logo_url
         }
