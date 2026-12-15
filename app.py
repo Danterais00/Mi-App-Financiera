@@ -26,9 +26,124 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.16 - Logs Limpios, SDK Google GenAI Oficial & Universo Completo BYMA"
+APP_VERSION = "v18.17 - Spinner en Botón Sync & Paneles Fijos en Comparativa y Valuación"
 
 inyectar_css()
+st.markdown('''
+<style>
+/* Spinner superpuesto exactamente encima del icono 🔄 del botón primario Sincronizar Datos */
+div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) {
+    position: relative;
+}
+div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) div[data-testid="stSpinner"] {
+    position: absolute;
+    top: 50%;
+    left: calc(50% + 66px);
+    transform: translate(-50%, -50%);
+    z-index: 50;
+    margin: 0 !important;
+    padding: 0 !important;
+    pointer-events: none;
+    background: #4d8bf0;
+    border-radius: 50%;
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+div[data-testid="stVerticalBlock"]:has(> div.sync-btn-marker) div[data-testid="stSpinner"] > div {
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+/* Contenedor con scroll bidireccional y paneles fijos (Excel Freeze Panes) */
+.freeze-table-container {
+    max-height: 68vh;
+    width: 100%;
+    overflow: auto;
+    border: 1px solid #2a2e39;
+    border-radius: 8px;
+    background-color: #12161f;
+}
+.freeze-table-container table.custom-table {
+    border-collapse: separate;
+    border-spacing: 0;
+    width: max-content;
+    min-width: 100%;
+}
+.freeze-table-container table.custom-table th,
+.freeze-table-container table.custom-table td {
+    border-bottom: 1px solid #2a2e39;
+    border-right: 1px solid #2a2e39;
+    white-space: nowrap;
+}
+
+/* Fila 1 fija arriba (Encabezado Indicador / Tickers) */
+.freeze-table-container table.custom-table tr.row-sticky-1 th {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background-color: #171b26 !important;
+    height: 44px;
+}
+
+/* Fila 2 fija arriba (Empresa) */
+.freeze-table-container table.custom-table tr.row-sticky-2 td {
+    position: sticky;
+    top: 44px;
+    z-index: 19;
+    background-color: #141923 !important;
+    border-bottom: 2px solid #3a4152 !important;
+}
+
+/* Columna 1 fija a la izquierda (Indicador) - Aplicado a Comparativa y Datos y Valuación */
+.freeze-1col table.custom-table th.sticky-col-1,
+.freeze-1col table.custom-table td.sticky-col-1,
+.freeze-2col table.custom-table th.sticky-col-1,
+.freeze-2col table.custom-table td.sticky-col-1 {
+    position: sticky;
+    left: 0;
+    z-index: 15;
+    background-color: #171b26 !important;
+    min-width: 185px;
+    max-width: 185px;
+    width: 185px;
+    box-sizing: border-box;
+}
+
+/* Columna 2 fija a la izquierda (REFERENCIA) - Solo en Comparativa (.freeze-2col) */
+.freeze-2col table.custom-table th.sticky-col-2,
+.freeze-2col table.custom-table td.sticky-col-2 {
+    position: sticky;
+    left: 185px;
+    z-index: 15;
+    background-color: #131822 !important;
+    border-right: 2px solid #3a4152 !important;
+    box-sizing: border-box;
+}
+
+/* Borde divisor fuerte en Columna 1 cuando solo hay 1 columna fija (.freeze-1col) */
+.freeze-1col table.custom-table th.sticky-col-1,
+.freeze-1col table.custom-table td.sticky-col-1 {
+    border-right: 2px solid #3a4152 !important;
+}
+
+/* Intersecciones superiores izquierdas (Fila 1 y Fila 2 cruzando con Col 1 y Col 2) */
+.freeze-1col table.custom-table tr.row-sticky-1 th.sticky-col-1,
+.freeze-2col table.custom-table tr.row-sticky-1 th.sticky-col-1,
+.freeze-2col table.custom-table tr.row-sticky-1 th.sticky-col-2 {
+    z-index: 30 !important;
+    background-color: #171b26 !important;
+}
+.freeze-1col table.custom-table tr.row-sticky-2 td.sticky-col-1,
+.freeze-2col table.custom-table tr.row-sticky-2 td.sticky-col-1,
+.freeze-2col table.custom-table tr.row-sticky-2 td.sticky-col-2 {
+    z-index: 29 !important;
+    background-color: #141923 !important;
+}
+</style>
+''', unsafe_allow_html=True)
 
 if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
@@ -391,7 +506,7 @@ def render_inicio_seleccion():
     # --------------------------------------------------------------------------
     # PASO 4: ESTADO FINAL Y BOTONES DE ACCIÓN
     # --------------------------------------------------------------------------
-    c_act1, c_act2, c_act3, c_spin = st.columns([2.5, 1.05, 1.05, 0.25])
+    c_act1, c_act2, c_act3 = st.columns([2.6, 1.1, 1.1])
     with c_act1:
         total_sel = len(st.session_state.tickers_seleccionados)
         badge_fuente = f"🟢 {len(universo)} activos BYMA en vivo" if fuente_live else f"🟡 {len(universo)} activos catálogo BYMA"
@@ -401,8 +516,8 @@ def render_inicio_seleccion():
             _sincronizar_estado_seleccion([], resetear_editor=True)
             st.rerun()
     with c_act3:
+        st.markdown("<div class='sync-btn-marker' style='display:none;'></div>", unsafe_allow_html=True)
         btn_sync = st.button("Sincronizar Datos 🔄", type="primary", width="stretch")
-    with c_spin:
         spinner_placeholder = st.empty()
     if btn_sync:
         ejecutar_sincronizacion(st.session_state.tickers_seleccionados, spinner_slot=spinner_placeholder)
@@ -710,7 +825,7 @@ else:
             filas_mostrar = ["Empresa", "Precio", "Fair Value (Target)", "Upside (%)", "Beta", "Volumen Promedio", "Forward P/E", "PEG Ratio", "EV/EBITDA", "Consenso (1-5)"]
             filas_reales = [f for f in filas_mostrar if f in dft.index]
             df_val = dft.loc[filas_reales]
-            h1 = '<div class="table-container"><table class="custom-table"><tr><th>Indicador</th>'
+            h1 = '<div class="table-container freeze-table-container freeze-1col"><table class="custom-table"><tr class="row-sticky-1"><th class="sticky-col-1">Indicador</th>'
             for col in df_val.columns:
                 logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                 h1 += f'<th>{logo_html}{col}</th>'
@@ -718,7 +833,8 @@ else:
             for idx in df_val.index:
                 t_text = TOOLTIPS.get(idx, "")
                 sty = "cursor: help; border-bottom: 1px dotted #888;" if t_text else ""
-                h1 += f'<tr><td class="col-header" title="{t_text}"><span style="{sty}">{idx}</span></td>'
+                row_cls = ' class="row-sticky-2"' if idx == "Empresa" else ''
+                h1 += f'<tr{row_cls}><td class="col-header sticky-col-1" title="{t_text}"><span style="{sty}">{idx}</span></td>'
                 for col in df_val.columns:
                     val = df_val.loc[idx, col]; cls = ""
                     if pd.isna(val) or val is None: v_sh = "-"
@@ -745,9 +861,9 @@ else:
         elif menu_seccion == "Comparativa":
             st.header(f"Ratios Contables (Evaluados como: {modo_estrategia})")
             df_comp = st.session_state.df_comp
-            h2 = '<div class="table-container"><table class="custom-table"><tr><th>Indicador</th>'
+            h2 = '<div class="table-container freeze-table-container freeze-2col"><table class="custom-table"><tr class="row-sticky-1"><th class="sticky-col-1">Indicador</th>'
             for col in df_comp.columns:
-                if col == "REFERENCIA": h2 += f'<th>{col}</th>'
+                if col == "REFERENCIA": h2 += f'<th class="sticky-col-2">{col}</th>'
                 else:
                     logo_html = f'<img src="{st.session_state.analisis[col]["logo_url"]}" class="company-logo" onerror="this.style.display=\'none\'">' if col in st.session_state.analisis and st.session_state.analisis[col].get("logo_url") else ''
                     h2 += f'<th>{logo_html}{col}</th>'
@@ -755,10 +871,11 @@ else:
             for idx in df_comp.index:
                 t_text = TOOLTIPS.get(idx, "")
                 sty = "cursor: help; border-bottom: 1px dotted #888;" if t_text else ""
-                h2 += f'<tr><td class="col-header" title="{t_text}"><span style="{sty}">{idx}</span></td>'
+                row_cls = ' class="row-sticky-2"' if idx == "Empresa" else ''
+                h2 += f'<tr{row_cls}><td class="col-header sticky-col-1" title="{t_text}"><span style="{sty}">{idx}</span></td>'
                 for col in df_comp.columns:
                     val = df_comp.loc[idx, col]; cls = ""
-                    if col == "REFERENCIA": h2 += f'<td class="col-ref">{val}</td>'; continue
+                    if col == "REFERENCIA": h2 += f'<td class="col-ref sticky-col-2">{val}</td>'; continue
                     elif pd.isna(val) or val is None: v_sh = "-"
                     elif idx == "Empresa": v_sh = f"<b>{val}</b>"
                     else:
