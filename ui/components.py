@@ -79,7 +79,12 @@ TOOLTIPS = {
     "Quick Ratio": "Prueba ácida de liquidez sin depender de inventarios.",
     "Revenue CAGR (%)": "Tasa de crecimiento anual compuesto de ingresos (período fiscal disponible).",
     "EPS CAGR (%)": "Tasa de crecimiento anual compuesto del beneficio por acción.",
-    "FCF CAGR (%)": "Tasa de crecimiento anual compuesto del flujo de caja libre."
+    "FCF CAGR (%)": "Tasa de crecimiento anual compuesto del flujo de caja libre.",
+    "CEDEAR Precio (ARS)": "Cotización actual del CEDEAR en pesos argentinos en BYMA.",
+    "CEDEAR Ratio": "Cantidad de CEDEARs necesarios para equivaler a 1 acción subyacente en EE.UU.",
+    "CCL Implícito ($)": "Tipo de cambio implícito pagado al comprar el CEDEAR en pesos respecto al subyacente en USD.",
+    "Prima CCL (%)": "Sobreprecio (+) o descuento (-) del CCL implícito del CEDEAR frente al dólar CCL de referencia.",
+    "Liquidez BYMA (M ARS)": "Monto efectivo operado en la rueda local de BYMA (millones de ARS). Menor a $30M indica baja liquidez local."
 }
 
 def formatear_moneda(n):
