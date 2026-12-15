@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.13 - Grilla Uniforme 3x3 Mercado Argentino & Menú Dual Fijo"
+APP_VERSION = "v18.16 - Logs Limpios, SDK Google GenAI Oficial & Universo Completo BYMA"
 
 inyectar_css()
 
@@ -221,13 +221,13 @@ def render_barra_estado_cartera():
             unsafe_allow_html=True
         )
     with c_btn1:
-        if st.button("✏️ Cambiar Selección", use_container_width=True):
+        if st.button("✏️ Cambiar Selección", width="stretch"):
             st.session_state.editor_version += 1
             st.session_state.editor_base_tickers = list(st.session_state.tickers_seleccionados)
             ir_a_seccion("Selección de Cartera")
             st.rerun()
     with c_btn2:
-        if st.button("Limpiar Caché 🧹", use_container_width=True):
+        if st.button("Limpiar Caché 🧹", width="stretch"):
             st.cache_data.clear()
             st.session_state.datos_cargados = False
             st.toast("Caché limpiada correctamente.", icon="🧹")
@@ -324,7 +324,7 @@ def render_inicio_seleccion():
             st.data_editor(
                 df_cat,
                 hide_index=True,
-                use_container_width=True,
+                width="stretch",
                 disabled=["Ticker", "Empresa / Descripción", "Mercado", "Sector"],
                 height=255,
                 key=editor_key,
@@ -343,7 +343,7 @@ def render_inicio_seleccion():
         if archivo_subido is not None:
             detectados = parsear_archivo_cartera(archivo_subido, locales_set)
             if detectados:
-                if st.button(f"📥 Cargar {len(detectados)} tickers del archivo", use_container_width=True, key="btn_cargar_archivo"):
+                if st.button(f"📥 Cargar {len(detectados)} tickers del archivo", width="stretch", key="btn_cargar_archivo"):
                     _sincronizar_estado_seleccion(detectados, resetear_editor=True)
                     st.rerun()
             else:
@@ -354,7 +354,7 @@ def render_inicio_seleccion():
             placeholder="Ej: ISRG, VRTX, TGSU2.BA",
             key="input_manual_ticker"
         )
-        if st.button("➕ Sumar a la lista", use_container_width=True, key="btn_sumar_manual") and manual_raw:
+        if st.button("➕ Sumar a la lista", width="stretch", key="btn_sumar_manual") and manual_raw:
             nuevos = list(st.session_state.tickers_seleccionados)
             for raw_t in manual_raw.split(","):
                 tn = normalizar_ticker_byma(raw_t, locales_set)
@@ -397,11 +397,11 @@ def render_inicio_seleccion():
         badge_fuente = f"🟢 {len(universo)} activos BYMA en vivo" if fuente_live else f"🟡 {len(universo)} activos catálogo BYMA"
         st.markdown(f"**Activos seleccionados:** `{total_sel} / 30` · {badge_fuente}")
     with c_act2:
-        if st.button("🗑️ Vaciar Lista", use_container_width=True):
+        if st.button("🗑️ Vaciar Lista", width="stretch"):
             _sincronizar_estado_seleccion([], resetear_editor=True)
             st.rerun()
     with c_act3:
-        btn_sync = st.button("Sincronizar Datos 🔄", type="primary", use_container_width=True)
+        btn_sync = st.button("Sincronizar Datos 🔄", type="primary", width="stretch")
     with c_spin:
         spinner_placeholder = st.empty()
     if btn_sync:
@@ -491,13 +491,13 @@ def render_nivel1_macro():
         with tab_rf_ars:
             if rf_arg and rf_arg.get("pesos"):
                 df_rf_p = pd.DataFrame(rf_arg["pesos"])[["Ticker", "Segmento", "Precio ($)", "TEM (%)", "TNA (%)", "Var. Día (%)", "Plazo / Vto"]]
-                st.dataframe(df_rf_p, hide_index=True, use_container_width=True)
+                st.dataframe(df_rf_p, hide_index=True, width="stretch")
             else:
                 st.info("Sin cotizaciones intradiarias de Lecaps/Boncaps disponibles en este momento.")
         with tab_rf_usd:
             if rf_arg and rf_arg.get("dolares"):
                 df_rf_u = pd.DataFrame(rf_arg["dolares"])[["Ticker", "Segmento", "Moneda", "Precio", "Var. Día (%)"]]
-                st.dataframe(df_rf_u, hide_index=True, use_container_width=True)
+                st.dataframe(df_rf_u, hide_index=True, width="stretch")
             else:
                 st.info("Sin cotizaciones intradiarias de Soberanos/ONs disponibles en este momento.")
 
@@ -543,10 +543,10 @@ def render_valuaciones_y_sectores():
     col_v1, col_v2 = st.columns(2)
     with col_v1:
         st.subheader("🇺🇸 Principales Índices y Líderes (USA)")
-        if val_data["USA"]: st.dataframe(pd.DataFrame(val_data["USA"]).set_index("Activo"), use_container_width=True)
+        if val_data["USA"]: st.dataframe(pd.DataFrame(val_data["USA"]).set_index("Activo"), width="stretch")
     with col_v2:
         st.subheader("🇦🇷 Principales ADRs (Argentina)")
-        if val_data["ARG"]: st.dataframe(pd.DataFrame(val_data["ARG"]).set_index("Activo"), use_container_width=True)
+        if val_data["ARG"]: st.dataframe(pd.DataFrame(val_data["ARG"]).set_index("Activo"), width="stretch")
 
     st.divider()
     st.subheader("🏢 Fortaleza Sectorial EE.UU. (11 Sectores GICS)")
@@ -618,13 +618,13 @@ def render_nivel4_merval():
         with tab_lider:
             df_l = df_completo[df_completo["Panel"] == "Principal"][cols_visibles]
             if not df_l.empty:
-                st.dataframe(aplicar_estilos_merval(df_l), hide_index=True, use_container_width=True)
+                st.dataframe(aplicar_estilos_merval(df_l), hide_index=True, width="stretch")
             else: st.info("Sin datos disponibles para el Panel Principal.")
             
         with tab_general:
             df_g = df_completo[df_completo["Panel"] == "General"][cols_visibles]
             if not df_g.empty:
-                st.dataframe(aplicar_estilos_merval(df_g), hide_index=True, use_container_width=True)
+                st.dataframe(aplicar_estilos_merval(df_g), hide_index=True, width="stretch")
             else: st.info("Sin datos disponibles para el Panel General.")
 
     with st.expander("💡 ¿Cómo leer esta tabla para tomar decisiones?", expanded=False):
@@ -797,7 +797,7 @@ else:
                 st.altair_chart(alt.Chart(df_p).mark_line(point=True).encode(
                     x=alt.X('Trimestre', sort=None), y=alt.Y('v_b', title='Billions (USD)'), color='Ticker',
                     tooltip=['Ticker', 'Trimestre', 'v_b']
-                ).properties(height=250).configure_view(strokeOpacity=0), use_container_width=True)
+                ).properties(height=250).configure_view(strokeOpacity=0), width="stretch")
             if df_e:
                 st.divider()
                 st.subheader("Beneficio por Acción (EPS)")
@@ -819,7 +819,7 @@ else:
                 df_p_eps['Trimestre'] = df_p_eps['variable'].str.split('<').str[0]
                 st.altair_chart(alt.Chart(df_p_eps).mark_line(point=True).encode(
                     x=alt.X('Trimestre', sort=None), y=alt.Y('value', title='EPS (USD)'), color='Ticker', tooltip=['Ticker', 'Trimestre', 'value']
-                ).properties(height=250).configure_view(strokeOpacity=0), use_container_width=True)
+                ).properties(height=250).configure_view(strokeOpacity=0), width="stretch")
 
         elif menu_seccion == "Análisis Técnico":
             st.header("Osciladores y Tendencias")
@@ -945,14 +945,14 @@ else:
                                 color=alt.Color("Color:N", scale=None),
                                 tooltip=["Escenario", alt.Tooltip("Valor:Q", format="$.2f")]
                             ).properties(height=115).configure_view(strokeOpacity=0)
-                            st.altair_chart(chart_dcf, use_container_width=True)
+                            st.altair_chart(chart_dcf, width="stretch")
 
                     st.write("---")
 
             if descartados:
                 with st.expander(f"🚫 Empresas Descartadas por el Embudo ({len(descartados)})", expanded=True):
                     df_desc = pd.DataFrame(descartados)
-                    st.dataframe(df_desc, hide_index=True, use_container_width=True)
+                    st.dataframe(df_desc, hide_index=True, width="stretch")
     else:
         st.info("👈 Primero selecciona tus activos en **Selección de Cartera** y presiona **Sincronizar Datos 🔄**.")
         if st.button("Ir a Selección de Cartera 🏠", type="primary"):
