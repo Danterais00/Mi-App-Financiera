@@ -330,11 +330,16 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sector
             # Perfil No Financiero: ROIC (12), Tendencia ROIC (3), Mg Op (7), Cash Conv (6), Int Cov (6), Deuda/EBITDA (6) = 40 pts
             n1_techo_sector = 40.0
             apl_total += 6
+            roic_spread = _v(d.get("ROIC - WACC Spread"))
             if roic is not None:
                 disp_total += 1
                 n1_disp_max += 12.0
                 ref_roic = 0.12 if sector in ("Utilities", "Real Estate") else 0.20
-                n1_ganados += min(12.0, max(0.0, (roic / ref_roic) * 10.0))
+                pts_r = min(10.0, max(0.0, (roic / ref_roic) * 9.0))
+                # Bonus hasta +2 pts por creación neta de valor económico (ROIC > WACC)
+                if roic_spread is not None and roic_spread > 0:
+                    pts_r += min(2.0, roic_spread * 20.0)
+                n1_ganados += min(12.0, pts_r)
             if tend_roic != "-":
                 disp_total += 1
                 n1_disp_max += 3.0
@@ -553,10 +558,12 @@ def calcular_puntajes(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None
     filas_comp = [
         ("Empresa", "-"),
         ("ROIC (%)", "> 6% (Ideal > 12%)"),
+        ("ROIC - WACC Spread", "> 0% (Creación Valor)"),
         ("Tendencia ROIC", "Expansión / Estable"),
         ("Gross Margin (%)", "> 35%" if es_agresivo else "> 25%"),
         ("Operating Margin (%)", "> 3% (Ideal > 15%)"),
         ("Margen Neto (%)", "> 0% (Ideal > 10%)"),
+        ("FCF Margin (%)", "> 10% (Calidad)"),
         ("ROE (%)", "> 8% (Bancos) / > 15%"),
         ("ROA (%)", "> 0.7% (Bancos) / > 6%"),
         ("Cash Conversion", ">= 0.55x (Ideal >= 0.90x)"),
