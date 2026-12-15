@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.2 - Radar Técnico Completo (EMAs, DMI/ADX, Doble/Triple Piso-Techo & Blindaje UI)"
+APP_VERSION = "v20.4 - Radar Técnico Completo (Ajuste Ancho Columna 1 & Paneles Fijos)"
 
 inyectar_css()
 st.markdown('''
@@ -93,7 +93,7 @@ div[data-testid="stColumn"]:has(button[kind="primary"]) div[data-testid="stSpinn
     border-bottom: 2px solid #3a4152 !important;
 }
 
-/* Columna 1 fija a la izquierda (Indicador) - Aplicado a Comparativa y Datos y Valuación */
+/* Columna 1 fija a la izquierda (Indicador) - Aplicado a Comparativa, Datos y Valuación y Análisis Técnico */
 .freeze-1col table.custom-table th.sticky-col-1,
 .freeze-1col table.custom-table td.sticky-col-1,
 .freeze-2col table.custom-table th.sticky-col-1,
@@ -102,17 +102,20 @@ div[data-testid="stColumn"]:has(button[kind="primary"]) div[data-testid="stSpinn
     left: 0;
     z-index: 15;
     background-color: #171b26 !important;
-    min-width: 185px;
-    max-width: 185px;
-    width: 185px;
+    min-width: 245px;
+    max-width: 245px;
+    width: 245px;
     box-sizing: border-box;
+    text-align: left;
+    padding-left: 14px;
+    padding-right: 12px;
 }
 
 /* Columna 2 fija a la izquierda (REFERENCIA) - Solo en Comparativa (.freeze-2col) */
 .freeze-2col table.custom-table th.sticky-col-2,
 .freeze-2col table.custom-table td.sticky-col-2 {
     position: sticky;
-    left: 185px;
+    left: 245px;
     z-index: 15;
     background-color: #131822 !important;
     border-right: 2px solid #3a4152 !important;
@@ -993,10 +996,12 @@ else:
                             v_sh = str(val)
                             if "Alcista Fuerte" in v_sh: cls = "highlight-green"
                             elif "Bajista Fuerte" in v_sh: cls = "highlight-red"
-                        elif idx == "Patrón / Nivel Clave":
+                        elif idx in ("Patrón / Nivel Clave", "Fibonacci (Retroceso / Ext.)"):
                             v_sh = str(val)
-                            if "Piso" in v_sh or "ATH" in v_sh: cls = "highlight-green"
-                            elif "Techo" in v_sh: cls = "highlight-red"
+                            if "Piso" in v_sh or "ATH" in v_sh or "Zona Dorada" in v_sh or "Retroceso 50.0%" in v_sh or "Retroceso 38.2%" in v_sh or "Ext." in v_sh:
+                                cls = "highlight-green"
+                            elif "Techo" in v_sh or "Debajo de 61.8%" in v_sh:
+                                cls = "highlight-red"
                         elif idx == "Stop ATR / Riesgo-Benef.":
                             v_sh = str(val)
                             try:
@@ -1075,6 +1080,12 @@ else:
                         niveles_h.append({"Nivel": f"Piso: {meta_g.get('tipo_piso_str', '')}", "PrecioNivel": meta_g["soporte_usd"], "Color": "#2ecca6"})
                     if meta_g.get("stop_atr_usd"):
                         niveles_h.append({"Nivel": f"Stop ATR (${meta_g['stop_atr_usd']:,.2f})", "PrecioNivel": meta_g["stop_atr_usd"], "Color": "#ff6b6b"})
+                    if meta_g.get("fib_382_usd"):
+                        niveles_h.append({"Nivel": f"Fibo 38.2% (${meta_g['fib_382_usd']:,.2f})", "PrecioNivel": meta_g["fib_382_usd"], "Color": "#c084fc"})
+                    if meta_g.get("fib_618_usd"):
+                        niveles_h.append({"Nivel": f"Fibo 61.8% (${meta_g['fib_618_usd']:,.2f})", "PrecioNivel": meta_g["fib_618_usd"], "Color": "#f472b6"})
+                    if meta_g.get("dist_ath") is not None and meta_g["dist_ath"] >= -3.0 and meta_g.get("fib_ext_1272_usd"):
+                        niveles_h.append({"Nivel": f"Fibo Ext. 127.2% (${meta_g['fib_ext_1272_usd']:,.2f})", "PrecioNivel": meta_g["fib_ext_1272_usd"], "Color": "#34d399"})
 
                     if niveles_h:
                         df_niv = pd.DataFrame(niveles_h)
