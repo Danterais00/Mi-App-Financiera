@@ -165,8 +165,25 @@ def calcular_dcf_3_escenarios(fila, wacc_base=0.095):
         vp_terminal = valor_terminal / ((1.0 + wacc) ** 5)
         resultados[nombre] = round(vp_flujos + vp_terminal, 2)
 
+    # DCF Inverso: búsqueda binaria del crecimiento anual 'g' a 5 años que iguala el precio actual
+    g_low, g_high = -0.10, 0.45
+    for _ in range(30):
+        g_mid = (g_low + g_high) / 2.0
+        vp_f = 0.0
+        fl = fcf_per_share
+        for t in range(1, 6):
+            fl *= (1.0 + g_mid)
+            vp_f += fl / ((1.0 + wacc_base) ** t)
+        vt = (fl * (1.0 + 0.025)) / max(0.015, wacc_base - 0.025)
+        vp_t = vt / ((1.0 + wacc_base) ** 5)
+        if (vp_f + vp_t) < precio:
+            g_low = g_mid
+        else:
+            g_high = g_mid
+
     margen_seguridad = ((resultados["base"] / precio) - 1.0) * 100.0
     resultados["margen_seguridad"] = round(margen_seguridad, 1)
+    resultados["g_implicito"] = round(((g_low + g_high) / 2.0) * 100.0, 1)
     resultados["precio"] = round(precio, 2)
     return resultados
 
@@ -444,12 +461,14 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sector
         # --- Puntaje Nivel 3: Asignación de Capital y Contexto (máx 20 pts, SIN puntos gratis) ---
         n3_ganados, n3_disp_max = 0.0, 0.0
         payout = _v(d.get("Payout Ratio (%)"))
-        div_y = _v(d.get("Div Yield (%)"))
+        sh_yield = _v(d.get("Shareholder Yield (%)"))
+        if sh_yield is None:
+            sh_yield = _v(d.get("Div Yield (%)"))
         short_i = _v(d.get("Short Interest (%)"))
         upside = _v(d.get("Upside (%)"))
 
-        n3_techo_sector = 14.0 if es_agresivo else 18.0
-        apl_total += 4 if es_agresivo else 5
+        n3_techo_sector = 18.0
+        apl_total += 5
 
         if dilucion is not None:
             disp_total += 1
@@ -461,12 +480,13 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sector
             n3_disp_max += 3.0
             if 0 <= payout <= 0.65: n3_ganados += 3.0
             elif payout <= 0.85: n3_ganados += 1.5
-        if not es_agresivo:
-            if div_y is not None:
-                disp_total += 1
-                n3_disp_max += 4.0
-                if div_y >= 0.025: n3_ganados += 4.0
-                elif div_y >= 0.012: n3_ganados += 2.0
+        if sh_yield is not None:
+            disp_total += 1
+            n3_disp_max += 4.0
+            umbral_alto = 0.020 if es_agresivo else 0.030
+            umbral_med = 0.008 if es_agresivo else 0.015
+            if sh_yield >= umbral_alto: n3_ganados += 4.0
+            elif sh_yield >= umbral_med: n3_ganados += 2.0
         if upside is not None:
             disp_total += 1
             n3_disp_max += 4.0
@@ -497,7 +517,28 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sector
             "Datos": d
         })
 
-    top5 = sorted(aprobados, key=lambda x: (x["ScoreTotal"], x["CoberturaPct"], x["ScoreN1"]), reverse=True)[:5]
+    ordenados = sorted(aprobados, key=lambda x: (x["ScoreTotal"], x["CoberturaPct"], x["ScoreN1"]), reverse=True)
+    top5 = []
+    conteo_sectores = {}
+    rezagados_sector = []
+
+    for cand in ordenados:
+        sec = cand.get("Sector") or "General"
+        if conteo_sectores.get(sec, 0) < 2:
+            top5.append(cand)
+            conteo_sectores[sec] = conteo_sectores.get(sec, 0) + 1
+            if len(top5) == 5:
+                break
+        else:
+            rezagados_sector.append(cand)
+
+    # Si hay menos de 5 empresas en total y quedaron candidatas excedentes de un mismo sector, completar hasta 5
+    if len(top5) < 5 and rezagados_sector:
+        for cand in rezagados_sector:
+            top5.append(cand)
+            if len(top5) == 5:
+                break
+
     return top5, descartados
 
 def calcular_puntajes(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None):
@@ -520,6 +561,7 @@ def calcular_puntajes(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None
         ("ROA (%)", "> 0.7% (Bancos) / > 6%"),
         ("Cash Conversion", ">= 0.55x (Ideal >= 0.90x)"),
         ("FCF Yield (%)", "> -2% (Ideal > 2%)" if es_agresivo else "> -2% (Ideal > 4%)"),
+        ("SBC / Ventas (%)", "< 5.0% (Calidad Caja)"),
         ("Dilución Acciones (%)", "< 6.0% (Ideal < 1.5%)"),
         ("Interest Coverage", "> 2.00x (Ideal > 5.00x)"),
         ("Net Debt / EBITDA", "< 3.50x (Util < 6.5x)" if es_agresivo else "< 2.50x (Util < 5.5x)"),
@@ -531,6 +573,7 @@ def calcular_puntajes(df_fun, lista_tickers, modo_estrategia, mapa_sectores=None
         ("FCF CAGR (%)", "> 3% (Ideal > 8%)"),
         ("PER", "-"),
         ("Div Yield (%)", "-" if es_agresivo else "> 1.2% (Ideal > 2.5%)"),
+        ("Shareholder Yield (%)", "> 2.0%" if es_agresivo else "> 3.0%"),
         ("Payout Ratio (%)", "< 85% (Ideal < 65%)"),
         ("Short Interest (%)", "< 10% (Ideal < 5%)")
     ]
