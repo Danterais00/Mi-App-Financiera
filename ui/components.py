@@ -61,6 +61,8 @@ TOOLTIPS = {
     "Short Interest (%)": "Porcentaje de acciones apostadas a la baja. > 10% indica pesimismo institucional.",
     "Consenso (1-5)": "1.0 = Fuerte Compra | 3.0 = Mantener | 5.0 = Fuerte Venta.",
     "ROIC (%)": "Retorno sobre el Capital Invertido (NOPAT / Capital Invertido). El indicador rey de creación de valor.",
+    "ROIC - WACC Spread": "Diferencia entre el retorno sobre el capital invertido y el costo de capital estimado. Positivo = crea valor económico.",
+    "FCF Margin (%)": "Flujo de Caja Libre ajustado por SBC dividido por Ventas Totales.",
     "Tendencia ROIC": "Evolución del ROIC entre el inicio y el final de los últimos años fiscales disponibles.",
     "Operating Margin (%)": "Margen Operativo (EBIT / Ingresos). Mide eficiencia operativa real antes de intereses e impuestos.",
     "Margen Neto (%)": "Porcentaje de ventas convertido en ganancia limpia.",
