@@ -3,7 +3,6 @@ st.set_page_config(page_title="SmartInvest", layout="wide", initial_sidebar_stat
 
 import pandas as pd
 import altair as alt
-from streamlit_option_menu import option_menu
 
 from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
 from data.extractor import descargar_datos_mercado
@@ -26,9 +25,42 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v18.6 - Scroll Fijo en Explorador & Selección Reactiva BYMA"
+APP_VERSION = "v18.10 - Indicador Visual Limpio, Navegación Nativa & Selección Reactiva"
 
 inyectar_css()
+
+# CSS dedicado para convertir el selector nativo del sidebar en botones limpios tipo menú moderno
+st.markdown("""
+<style>
+    section[data-testid="stSidebar"] div[role="radiogroup"] {
+        gap: 4px;
+    }
+    section[data-testid="stSidebar"] div[role="radiogroup"] label {
+        background-color: transparent;
+        border-radius: 8px;
+        padding: 7px 12px;
+        margin: 0;
+        border: 1px solid transparent;
+        transition: all 0.15s ease;
+        cursor: pointer;
+    }
+    section[data-testid="stSidebar"] div[role="radiogroup"] label:hover {
+        background-color: #1f2430;
+    }
+    section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) {
+        background-color: #4d8bf0;
+        color: #ffffff !important;
+        font-weight: 600;
+    }
+    section[data-testid="stSidebar"] div[role="radiogroup"] label:has(input:checked) p {
+        color: #ffffff !important;
+        font-weight: 600 !important;
+    }
+    section[data-testid="stSidebar"] div[role="radiogroup"] label > div:first-child {
+        display: none;
+    }
+</style>
+""", unsafe_allow_html=True)
 
 if 'datos_cargados' not in st.session_state:
     st.session_state.datos_cargados = False
@@ -42,63 +74,44 @@ if 'editor_base_tickers' not in st.session_state:
     st.session_state.editor_base_tickers = []
 if 'editor_scope_actual' not in st.session_state:
     st.session_state.editor_scope_actual = ""
-if 'seccion_activa' not in st.session_state:
-    st.session_state.seccion_activa = "Selección de Cartera"
-if 'prev_cartera' not in st.session_state:
-    st.session_state.prev_cartera = "Selección de Cartera"
-if 'prev_mercado' not in st.session_state:
-    st.session_state.prev_mercado = "Macro y Renta Fija"
 
-OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"]
-OPCIONES_MERCADO = ["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"]
+ETIQUETAS_MENU = {
+    "🏠  Selección de Cartera": "Selección de Cartera",
+    "🏢  Datos y Valuación": "Datos y Valuación",
+    "📊  Comparativa": "Comparativa",
+    "📈  Evolución Financiera": "Evolución Financiera",
+    "📉  Análisis Técnico": "Análisis Técnico",
+    "🏆  Top 5 Elite": "Top 5 Elite",
+    "🌍  Macro y Renta Fija": "Macro y Renta Fija",
+    "🥧  Valuaciones y Sectores": "Valuaciones y Sectores",
+    "💵  Screener Merval": "Screener Merval",
+    "🤖  Informe Estratégico IA": "Informe Estratégico IA",
+    "📰  Noticias de Cartera": "Noticias de Cartera",
+}
+INVERSO_MENU = {v: k for k, v in ETIQUETAS_MENU.items()}
+OPCIONES_MENU_VISUAL = list(ETIQUETAS_MENU.keys())
 
-idx_cartera_actual = OPCIONES_CARTERA.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in OPCIONES_CARTERA else 0
-idx_mercado_actual = OPCIONES_MERCADO.index(st.session_state.seccion_activa) if st.session_state.seccion_activa in OPCIONES_MERCADO else 0
+if 'nav_menu_nativo' not in st.session_state:
+    st.session_state.nav_menu_nativo = "🏠  Selección de Cartera"
+
+def ir_a_seccion(nombre_seccion):
+    etiqueta = INVERSO_MENU.get(nombre_seccion, "🏠  Selección de Cartera")
+    st.session_state.nav_menu_nativo = etiqueta
 
 with st.sidebar:
     st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>PERFIL DE EMBUDOS</p>", unsafe_allow_html=True)
     modo_estrategia = st.selectbox("Estrategia activa:", ["Crecimiento (Agresivo)", "Fortaleza (Defensivo)"], label_visibility="collapsed")
     st.write("")
 
-    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 ANÁLISIS DE CARTERA</p>", unsafe_allow_html=True)
-    menu_cartera = option_menu(
-        menu_title=None,
-        options=OPCIONES_CARTERA,
-        icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
-        default_index=idx_cartera_actual,
-        key="nav_cartera",
-        styles={
-            "container": {"padding": "0!important", "background-color": "transparent"},
-            "icon": {"color": "#a3a8b8", "font-size": "15px"},
-            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
-            "nav-link-selected": {"background-color": "#4d8bf0", "color": "#ffffff", "font-weight": "600"},
-        }
+    st.markdown("<p style='color:#8ba1b6; font-size:0.72rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📊 CARTERA · 🌎 MERCADO & IA</p>", unsafe_allow_html=True)
+    seleccion_visual = st.radio(
+        "Navegación:",
+        options=OPCIONES_MENU_VISUAL,
+        key="nav_menu_nativo",
+        label_visibility="collapsed"
     )
 
-    st.write("")
-    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>🌎 MERCADO & ESTRATEGIA IA</p>", unsafe_allow_html=True)
-    menu_mercado = option_menu(
-        menu_title=None,
-        options=OPCIONES_MERCADO,
-        icons=['globe-americas', 'pie-chart', 'currency-dollar', 'robot', 'newspaper'],
-        default_index=idx_mercado_actual,
-        key="nav_mercado",
-        styles={
-            "container": {"padding": "0!important", "background-color": "transparent"},
-            "icon": {"color": "#a3a8b8", "font-size": "15px"},
-            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
-            "nav-link-selected": {"background-color": "#2ecca6", "color": "#0b0e14", "font-weight": "700"},
-        }
-    )
-
-if menu_cartera != st.session_state.prev_cartera:
-    st.session_state.seccion_activa = menu_cartera
-    st.session_state.prev_cartera = menu_cartera
-elif menu_mercado != st.session_state.prev_mercado:
-    st.session_state.seccion_activa = menu_mercado
-    st.session_state.prev_mercado = menu_mercado
-
-menu_seccion = st.session_state.seccion_activa
+menu_seccion = ETIQUETAS_MENU.get(seleccion_visual, "Selección de Cartera")
 
 st.markdown(f"""
     <div style="margin-top: -30px; margin-bottom: 18px;">
@@ -120,7 +133,7 @@ def _sincronizar_estado_seleccion(nueva_lista, resetear_editor=True):
         st.session_state.editor_version += 1
         st.session_state.editor_base_tickers = list(limpia)
 
-def ejecutar_sincronizacion(lista_tickers):
+def ejecutar_sincronizacion(lista_tickers, spinner_slot=None):
     lista_limpia = []
     for t in lista_tickers:
         if t and t not in lista_limpia:
@@ -130,26 +143,27 @@ def ejecutar_sincronizacion(lista_tickers):
         st.warning("Selecciona al menos 1 activo antes de sincronizar.")
         return
 
-    with st.spinner(f'Sincronizando {len(lista_limpia)} activos (Yahoo Chrome + Finviz + SEC EDGAR)...'):
-        df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tuple(lista_limpia))
-        if df_fun is not None:
-            df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_limpia, modo_estrategia)
-            st.session_state.update({
-                "datos_cargados": True,
-                "df_total": df_total,
-                "df_comp": df_comp,
-                "df_rev": df_rev,
-                "df_eps": df_eps,
-                "df_tec": df_tec,
-                "analisis": analisis,
-                "top5_embudo": top5_embudo,
-                "descartados_embudo": descartados_embudo,
-                "tickers": lista_limpia,
-                "estrategia_cargada": modo_estrategia,
-                "seccion_activa": "Datos y Valuación",
-                "prev_cartera": "Datos y Valuación"
-            })
-            st.rerun()
+    ctx = spinner_slot if spinner_slot is not None else st.container()
+    with ctx:
+        with st.spinner(""):
+            df_fun, df_tec, df_rev, df_eps, analisis = descargar_datos_mercado(tuple(lista_limpia))
+            if df_fun is not None:
+                df_total, df_comp, top5_embudo, descartados_embudo = calcular_puntajes(df_fun, lista_limpia, modo_estrategia)
+                st.session_state.update({
+                    "datos_cargados": True,
+                    "df_total": df_total,
+                    "df_comp": df_comp,
+                    "df_rev": df_rev,
+                    "df_eps": df_eps,
+                    "df_tec": df_tec,
+                    "analisis": analisis,
+                    "top5_embudo": top5_embudo,
+                    "descartados_embudo": descartados_embudo,
+                    "tickers": lista_limpia,
+                    "estrategia_cargada": modo_estrategia,
+                })
+                ir_a_seccion("Datos y Valuación")
+                st.rerun()
 
 if st.session_state.get("datos_cargados") and st.session_state.get("estrategia_cargada") != modo_estrategia:
     datos_reconstruidos = []
@@ -189,8 +203,7 @@ def render_barra_estado_cartera():
         if st.button("✏️ Cambiar Selección", use_container_width=True):
             st.session_state.editor_version += 1
             st.session_state.editor_base_tickers = list(st.session_state.tickers_seleccionados)
-            st.session_state.seccion_activa = "Selección de Cartera"
-            st.session_state.prev_cartera = "Selección de Cartera"
+            ir_a_seccion("Selección de Cartera")
             st.rerun()
     with c_btn2:
         if st.button("Limpiar Caché 🧹", use_container_width=True):
@@ -357,7 +370,7 @@ def render_inicio_seleccion():
     # --------------------------------------------------------------------------
     # PASO 4: ESTADO FINAL Y BOTONES DE ACCIÓN
     # --------------------------------------------------------------------------
-    c_act1, c_act2, c_act3 = st.columns([2.6, 1.1, 1.0])
+    c_act1, c_act2, c_act3, c_spin = st.columns([2.5, 1.05, 1.05, 0.25])
     with c_act1:
         total_sel = len(st.session_state.tickers_seleccionados)
         badge_fuente = f"🟢 {len(universo)} activos BYMA en vivo" if fuente_live else f"🟡 {len(universo)} activos catálogo BYMA"
@@ -367,8 +380,11 @@ def render_inicio_seleccion():
             _sincronizar_estado_seleccion([], resetear_editor=True)
             st.rerun()
     with c_act3:
-        if st.button("Sincronizar Datos 🔄", type="primary", use_container_width=True):
-            ejecutar_sincronizacion(st.session_state.tickers_seleccionados)
+        btn_sync = st.button("Sincronizar Datos 🔄", type="primary", use_container_width=True)
+    with c_spin:
+        spinner_placeholder = st.empty()
+    if btn_sync:
+        ejecutar_sincronizacion(st.session_state.tickers_seleccionados, spinner_slot=spinner_placeholder)
 
 
 # ==============================================================================
@@ -905,6 +921,5 @@ else:
     else:
         st.info("👈 Primero selecciona tus activos en **Selección de Cartera** y presiona **Sincronizar Datos 🔄**.")
         if st.button("Ir a Selección de Cartera 🏠", type="primary"):
-            st.session_state.seccion_activa = "Selección de Cartera"
-            st.session_state.prev_cartera = "Selección de Cartera"
+            ir_a_seccion("Selección de Cartera")
             st.rerun()
