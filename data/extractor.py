@@ -410,7 +410,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
             return val
     return fv_div_yield
 
-@st.cache_data(ttl=21600)
+@st.cache_data(ttl=21600, show_spinner=False)
 def _descargar_datos_cached(lista_tickers, _schema_version="v11_yahoo_finviz_sec_math"):
     datos_fundamentales = []
     datos_tecnicos = []
