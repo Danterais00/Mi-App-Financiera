@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v19.2 - Fase 3: Capa CEDEAR (CCL Implícito, Prima & Liquidez BYMA)"
+APP_VERSION = "v19.3 - Fase 4: Entry Score, Matriz Calidad/Timing & Spread ROIC-WACC"
 
 inyectar_css()
 st.markdown('''
@@ -970,6 +970,14 @@ else:
                         elif "Dist." in idx:
                             v_f = float(val); v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
                             if "200d" in idx and 0 <= v_f <= 5: cls = "highlight-green"
+                        elif "Fuerza Rel." in idx:
+                            v_f = float(val); v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
+                            if v_f >= 5: cls = "highlight-green"
+                            elif v_f <= -10: cls = "highlight-red"
+                        elif "Entry Score" in idx:
+                            v_e = int(float(val)); v_sh = f"{v_e} / 100"
+                            if v_e >= 75: cls = "highlight-green"
+                            elif v_e < 45: cls = "highlight-red"
                         elif "RSI" in idx and "Estado" not in idx: v_sh = f"{float(val):.2f}"
                         elif "Estado" in idx:
                             v_sh = str(val)
@@ -989,6 +997,22 @@ else:
             descartados = st.session_state.get("descartados_embudo", [])
             ana = st.session_state.analisis
 
+            total_analizados = len(st.session_state.get("tickers", []))
+            total_descartados = len(descartados)
+            total_aprobados = max(0, total_analizados - total_descartados)
+            calidad_prom = round(sum(x["ScoreTotal"] for x in top5) / len(top5), 1) if top5 else 0.0
+            entradas_fav = sum(1 for x in top5 if ana.get(x["Ticker"], {}).get("entry_score", 0) >= 65)
+
+            st.markdown((
+                f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:10px; padding:12px 16px; margin-bottom:14px; "
+                f"display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap:10px;'>"
+                f"<div><p style='margin:0; color:#8ba1b6; font-size:0.72rem; font-weight:700;'>CARTERA ANALIZADA</p><h4 style='margin:4px 0 0 0; color:#ffffff; font-size:1.05rem;'>{total_analizados} activos</h4></div>"
+                f"<div style='border-left:1px solid #2a2e39; padding-left:12px;'><p style='margin:0; color:#8ba1b6; font-size:0.72rem; font-weight:700;'>APROBADOS NIVEL 1</p><h4 style='margin:4px 0 0 0; color:#2ecca6; font-size:1.05rem;'>{total_aprobados} / {total_analizados}</h4></div>"
+                f"<div style='border-left:1px solid #2a2e39; padding-left:12px;'><p style='margin:0; color:#8ba1b6; font-size:0.72rem; font-weight:700;'>QUALITY SCORE TOP 5</p><h4 style='margin:4px 0 0 0; color:#ffffff; font-size:1.05rem;'>{calidad_prom} / 100</h4></div>"
+                f"<div style='border-left:1px solid #2a2e39; padding-left:12px;'><p style='margin:0; color:#8ba1b6; font-size:0.72rem; font-weight:700;'>TIMING FAVORABLE (≥65)</p><h4 style='margin:4px 0 0 0; color:#ffd54f; font-size:1.05rem;'>{entradas_fav} en Top 5</h4></div>"
+                f"</div>"
+            ), unsafe_allow_html=True)
+
             if not top5:
                 st.warning("Ninguna empresa de la cartera superó los filtros eliminatorios de calidad, caja y valoración (Nivel 1 y Nivel 2). Revisa el detalle de descartes abajo.")
             else:
@@ -998,7 +1022,21 @@ else:
                     empresa = item["Empresa"]
                     d = item["Datos"]
                     dcf = item["DCF"]
-                    moat_info = evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=f"(Sector: {item.get('Sector', 'General')})")
+                    ev_roic = get_val(dft, "ROIC (%)", ticker)
+                    ev_opm = get_val(dft, "Operating Margin (%)", ticker)
+                    ev_nd = get_val(dft, "Net Debt / EBITDA", ticker)
+                    ev_rev = get_val(dft, "Revenue CAGR (%)", ticker)
+                    ev_parts = []
+                    if ev_roic is not None: ev_parts.append(f"ROIC {ev_roic*100:.1f}%")
+                    if ev_opm is not None: ev_parts.append(f"Mg.Op {ev_opm*100:.1f}%")
+                    if ev_nd is not None: ev_parts.append(f"DeudaNeta/EBITDA {ev_nd:.2f}x")
+                    if ev_rev is not None: ev_parts.append(f"RevCAGR {ev_rev*100:+.1f}%")
+                    moat_info = evaluar_moat_y_riesgos_ia(
+                        ticker,
+                        empresa,
+                        sector_info=f"(Sector: {item.get('Sector', 'General')})",
+                        metricas_resumen=", ".join(ev_parts)
+                    )
 
                     col_box, col_text = st.columns([1.1, 3.9])
                     with col_box:
@@ -1010,8 +1048,9 @@ else:
                             f"<p style='color:#a3a8b8; margin:0 0 6px 0; font-size: 0.75rem;'>Puesto #{i+1}</p>"
                             f"{logo_html}"
                             f"<h2 style='margin: 4px 0; color:#ffffff; font-size: 1.6rem;'>{ticker}</h2>"
-                            f"<p style='color:#2ecca6; margin:2px 0; font-size: 1.05rem;'><b>{item['ScoreTotal']} / 100 pts</b></p>"
-                            f"<p style='color:#8ba1b6; margin:4px 0; font-size: 0.72rem;'>N1: {item['ScoreN1']}/40 · N2: {item['ScoreN2']}/40 · N3: {item['ScoreN3']}/20</p>"
+                            f"<p style='color:#2ecca6; margin:2px 0; font-size: 1.02rem;'><b>Calidad: {item['ScoreTotal']} / 100</b></p>"
+                            f"<p style='color:#4d8bf0; margin:2px 0; font-size: 0.88rem;'><b>Entrada: {ana[ticker].get('entry_score', 50)} / 100</b></p>"
+                            f"<p style='color:#8ba1b6; margin:3px 0; font-size: 0.70rem;'>N1: {item['ScoreN1']} · N2: {item['ScoreN2']} · N3: {item['ScoreN3']}</p>"
                             f"<p style='color:{'#2ecca6' if item.get('CoberturaPct', 100) >= 60 else '#ffd54f'}; margin:2px 0; font-size: 0.70rem; font-weight:600;'>{item.get('Sector', 'General')} · Cob: {item.get('CoberturaPct', 100)}%</p>"
                             f"<span style='display:inline-block; margin-top:6px; background-color:{moat_color}20; color:{moat_color}; padding:3px 10px; border-radius:10px; font-size:0.75rem; font-weight:600;'>Moat: {moat_label}</span>"
                             f"</div>"
@@ -1055,11 +1094,14 @@ else:
 
                         r_rsi = ana[ticker].get("rsi_val")
                         d_sma = ana[ticker].get("dist_sma")
-                        tec_str = "Sin datos técnicos suficientes."
+                        e_sc = ana[ticker].get("entry_score", 50)
+                        e_lbl = ana[ticker].get("entry_label", "Neutral")
+                        rs_spy = ana[ticker].get("rs_spy_6m")
+                        rs_txt = f" · Rel. SPY 6M: {rs_spy:+.1f}%" if rs_spy is not None else ""
                         if r_rsi and d_sma is not None:
-                            if r_rsi < 30: tec_str = f"🟢 Sobreventa (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
-                            elif r_rsi > 70: tec_str = f"🔴 Sobrecompra (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
-                            else: tec_str = f"⚪ Neutral (RSI {r_rsi:.1f}) | {d_sma:+.1f}% vs SMA200"
+                            tec_str = f"<strong>Entry Score {e_sc}/100 ({e_lbl})</strong> · RSI {r_rsi:.1f} · {d_sma:+.1f}% vs SMA200{rs_txt}"
+                        else:
+                            tec_str = f"Entry Score {e_sc}/100 ({e_lbl})"
 
                         c_ars = get_val(dft, "CEDEAR Precio (ARS)", ticker)
                         c_ccl = get_val(dft, "CCL Implícito ($)", ticker)
