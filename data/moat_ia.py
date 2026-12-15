@@ -2,7 +2,7 @@ import os
 import json
 import streamlit as st
 
-@st.cache_data(ttl=43200)
+@st.cache_data(ttl=43200, show_spinner=False)
 def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info=""):
     """
     Evalúa cualitativamente el Economic Moat (Fuerte / Moderado / Débil),

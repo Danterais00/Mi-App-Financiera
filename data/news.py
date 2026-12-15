@@ -62,7 +62,7 @@ def _sesion_yahoo_segura():
     s.headers.update(HEADERS)
     return s
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, show_spinner=False)
 def obtener_datos_criticos_puente():
     url_json = "https://raw.githubusercontent.com/Danterais00/Mi-App-Financiera/refs/heads/main/datos_criticos.json"
     try:
@@ -99,7 +99,7 @@ def _obtener_tna_pf_live():
         except: pass
     return None
 
-@st.cache_data(ttl=900)
+@st.cache_data(ttl=900, show_spinner=False)
 def obtener_renta_fija_argentina():
     """
     Extrae en vivo instrumentos reales de Renta Fija Argentina (Pesos y Dólares)
@@ -240,7 +240,7 @@ def obtener_renta_fija_argentina():
 
     return resultado
 
-@st.cache_data(ttl=300)
+@st.cache_data(ttl=300, show_spinner=False)
 def obtener_macro_argentina():
     dUI = {
         "dolares": [], "riesgo_pais": None, "merval": {"valor": None}, "merval_usd": {"valor": None}, 
@@ -350,7 +350,7 @@ def obtener_macro_argentina():
         
     return dUI
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, show_spinner=False)
 def obtener_macro_internacional():
     datos = {}
     tm = {
@@ -378,7 +378,7 @@ def obtener_macro_internacional():
     except: pass
     return datos
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=1800, show_spinner=False)
 def obtener_eventos_macro_eeuu():
     evs = []
     try:
@@ -401,7 +401,7 @@ def obtener_eventos_macro_eeuu():
     except: pass
     return evs
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, show_spinner=False)
 def obtener_valuaciones_mercado():
     dp = obtener_datos_criticos_puente()
     val = {"ARG": [], "USA": []}
@@ -445,7 +445,7 @@ def obtener_valuaciones_mercado():
     except: pass
     return val
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, show_spinner=False)
 def obtener_datos_gics():
     etfs = {"Tecnología": "XLK", "Financiero": "XLF", "Energía": "XLE", "Salud": "XLV", "Industriales": "XLI", "Cons. Discrecional": "XLY", "Cons. Básico": "XLP", "Utilities": "XLU", "Materiales": "XLB", "Real Estate": "XLRE", "Comunicaciones": "XLC"}
     ds = []
@@ -480,7 +480,7 @@ def _normalizar_div_yield_merval(raw_dy):
     except Exception:
         return 0.0
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, show_spinner=False)
 def obtener_datos_merval():
     lider = ["ALUA.BA", "BBAR.BA", "BMA.BA", "BYMA.BA", "CEPU.BA", "COME.BA", "CRES.BA", "CVH.BA", "EDN.BA", "GGAL.BA", "IRSA.BA", "LOMA.BA", "MIRG.BA", "PAMP.BA", "SUPV.BA", "TECO2.BA", "TGNO4.BA", "TGSU2.BA", "TRAN.BA", "TXAR.BA", "VALO.BA", "YPFD.BA"]
     general = ["AGRO.BA", "AUSO.BA", "BHIP.BA", "CAPX.BA", "CGPA2.BA", "GCLA.BA", "HAVA.BA", "MORI.BA", "OEST.BA", "SAMI.BA"]
@@ -547,7 +547,7 @@ def obtener_datos_merval():
     except: pass
     return sorted(res, key=lambda x: x["RSI"] if isinstance(x["RSI"], (int, float)) else 999)
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=1800, show_spinner=False)
 def obtener_noticias_acciones(tickers):
     n = {}
     for t in tickers[:6]:
@@ -589,7 +589,7 @@ def _ejecutar_gemini_resiliente(prompt_texto):
             continue
     return None, ultimo_error
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=1800, show_spinner=False)
 def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     dp = obtener_datos_criticos_puente()
     val = obtener_valuaciones_mercado()

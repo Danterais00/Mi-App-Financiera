@@ -458,7 +458,7 @@ def normalizar_ticker_byma(raw_ticker, conocidos_locales=None):
 
     return sin_ba
 
-@st.cache_data(ttl=3600)
+@st.cache_data(ttl=3600, show_spinner=False)
 def obtener_universo_byma():
     """
     Combina el catálogo completo sectorizado con los tickers operados en vivo en BYMA
