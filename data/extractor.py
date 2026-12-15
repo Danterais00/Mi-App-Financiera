@@ -6,6 +6,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import streamlit as st
+from data.universo_byma import obtener_cotizaciones_byma_cedears, calcular_metricas_cedear_local
 
 try:
     from curl_cffi import requests as curl_requests
@@ -411,7 +412,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholder_yield"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v19_2_cedear_ccl_liquidez"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -422,6 +423,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholde
     info_validos = 0
 
     sesion = _crear_sesion_yahoo()
+    mapa_byma_live, ccl_mercado_live = obtener_cotizaciones_byma_cedears()
 
     retornos_spy = None
     try:
@@ -849,6 +851,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholde
             if domain else "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
         )
 
+        cedear_info = calcular_metricas_cedear_local(ticker, p_actual, mapa_byma_live, ccl_mercado_live) if not ticker.endswith(".BA") else None
         datos_fundamentales.append({
             "Ticker": ticker, "Empresa": nombre_empresa,
             "Precio": p_actual, "Fair Value (Target)": v_justo, "Upside (%)": upside,
@@ -864,7 +867,12 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_1_sbc_shareholde
             "Debt/Equity": de_val, "Current Ratio": cr_val, "Quick Ratio": qr_val,
             "Revenue CAGR (%)": rev_cagr, "EPS CAGR (%)": eps_cagr, "FCF CAGR (%)": fcf_cagr,
             "Div Yield (%)": div_yield_fiel, "Shareholder Yield (%)": shareholder_yield,
-            "Payout Ratio (%)": payout_val, "Short Interest (%)": short_val
+            "Payout Ratio (%)": payout_val, "Short Interest (%)": short_val,
+            "CEDEAR Precio (ARS)": (cedear_info["precio_ars"] if cedear_info else None),
+            "CEDEAR Ratio": (cedear_info["ratio"] if cedear_info else None),
+            "CCL Implícito ($)": (cedear_info["ccl_implicito"] if cedear_info else None),
+            "Prima CCL (%)": (cedear_info["prima_pct"] if cedear_info else None),
+            "Liquidez BYMA (M ARS)": (cedear_info["volumen_ars_m"] if cedear_info else None),
         })
 
         rsi_val, dist_sma, dist_ath, estado_rsi = None, None, None, "Neutral"

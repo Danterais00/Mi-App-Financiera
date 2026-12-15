@@ -860,3 +860,134 @@ def parsear_archivo_cartera(uploaded_file, locales_set=None):
         return []
 
     return tickers_detectados[:30]
+
+
+# Ratios oficiales de conversión CEDEAR -> Acción Subyacente (cuántos CEDEARs equivalen a 1 acción en EE.UU.)
+RATIOS_CEDEAR = {
+    "AAPL": 20, "ABBV": 10, "ABNB": 15, "ABT": 4, "ACN": 75, "ADBE": 44, "ADI": 15,
+    "ADP": 6, "ADS": 22, "AEG": 1, "AEM": 6, "AEP": 4, "AGRO": 1, "AI": 5, "AIG": 5,
+    "AKO-B": 1, "ALAB": 10, "ALC": 5, "ALUA.BA": 1, "AMAT": 5, "AMD": 10, "AMGN": 30,
+    "AMT": 18, "AMX": 1, "ANET": 4, "ANF": 10, "APA": 3, "APD": 24, "ARCO": 1,
+    "ARKK": 10, "ARM": 27, "ASML": 146, "ASR": 20, "ASTS": 5, "AU": 2, "AVGO": 39,
+    "AVY": 18, "AXP": 15, "AZN": 2, "B": 2, "BA": 24, "BABA": 9, "BAC": 4, "BAK": 2,
+    "BAX": 3, "BB": 3, "BBAX": 4, "BBCA": 4, "BBD": 1, "BBVA": 1, "BCS": 1, "BDX": 24,
+    "BG": 9, "BHP": 2, "BIDU": 11, "BIIB": 13, "BK": 2, "BKR": 3, "BLK": 100,
+    "BMNR": 5, "BMY": 3, "BP": 5, "BRK-B": 22, "BSBR": 1, "BSX": 4, "BUD": 4,
+    "BX": 12, "BYDDY": 3, "C": 3, "CAAP": 1, "CAH": 3, "CAR": 10, "CAT": 20,
+    "CB": 24, "CCI": 16, "CEG": 20, "CEPU": 1, "CI": 25, "CIBR": 5, "CIG": 1,
+    "CL": 3, "CLF": 2, "CLS": 10, "CME": 15, "COF": 10, "COIN": 27, "COP": 5,
+    "COPX": 4, "CORN": 2, "COST": 48, "CQQQ": 5, "CRESY": 1, "CRM": 18, "CRWD": 30,
+    "CRWV": 10, "CSCO": 5, "CSX": 2, "CVS": 4, "CVX": 16, "D": 4, "DAL": 2,
+    "DD": 5, "DDOG": 11, "DE": 40, "DECK": 12, "DELL": 10, "DEO": 12, "DHR": 18,
+    "DIA": 20, "DIS": 12, "DOCU": 8, "DOW": 6, "DUK": 6, "DVN": 3, "E": 4,
+    "EA": 14, "EBR": 1, "EBAY": 2, "EC": 1, "ECL": 18, "EDN": 1, "EEM": 5,
+    "EFA": 6, "EL": 12, "ELPC": 1, "ELV": 40, "EMBJ": 4, "EMR": 8, "EOG": 10,
+    "EQIX": 60, "EQNR": 6, "ERJ": 4, "ESGU": 8, "ET": 1, "ETN": 24, "ETSY": 16,
+    "EW": 6, "EWJ": 5, "EWY": 6, "EWZ": 2, "EXC": 3, "F": 1, "FCX": 3,
+    "FDX": 20, "FI": 12, "FIS": 6, "FMX": 6, "FSLR": 18, "FTNT": 5, "FXI": 5,
+    "GD": 22, "GDX": 10, "GE": 8, "GEV": 25, "GFI": 1, "GGB": 1, "GILD": 4,
+    "GIS": 4, "GLD": 50, "GLOB": 18, "GLW": 4, "GM": 6, "GOLD": 2, "GOOGL": 58,
+    "GRMN": 12, "GS": 13, "GSG": 2, "GSK": 4, "HAL": 2, "HCA": 24, "HD": 32,
+    "HMC": 1, "HMY": 1, "HON": 8, "HOOD": 5, "HPQ": 1, "HSBC": 2, "HSY": 16,
+    "HUM": 36, "HUT": 5, "HWM": 8, "IBIT": 10, "IBKR": 12, "IBM": 15, "ICE": 10,
+    "ICLN": 2, "IDXX": 40, "IEMG": 5, "IEUR": 5, "IFF": 12, "IGPT": 4, "IJH": 5,
+    "ILMN": 12, "INDA": 4, "INFY": 1, "INTC": 5, "INTU": 44, "IREN": 5, "IRS": 1,
+    "ISRG": 90, "ITUB": 1, "ITW": 18, "IVE": 12, "IVV": 40, "IWM": 10, "JCI": 5,
+    "JD": 4, "JMIA": 1, "JNJ": 15, "JPM": 15, "KEEL": 4, "KGC": 1, "KHC": 4,
+    "KLAC": 60, "KMB": 6, "KMI": 1, "KO": 5, "KR": 3, "LAC": 1, "LAR": 1,
+    "LIN": 36, "LLY": 56, "LMT": 20, "LOMA": 1, "LOW": 20, "LRCX": 15, "LULU": 25,
+    "LVS": 2, "MA": 33, "MAR": 16, "MCD": 24, "MCK": 36, "MDLZ": 4, "MDT": 4,
+    "MELI": 120, "MET": 6, "META": 24, "MMC": 16, "MMM": 10, "MO": 4, "MP": 4,
+    "MPC": 10, "MRK": 5, "MRNA": 19, "MRSH": 16, "MRVL": 14, "MS": 6, "MSFT": 30,
+    "MSTR": 20, "MU": 5, "MUFG": 1, "NEE": 4, "NEM": 3, "NFLX": 48, "NGG": 4,
+    "NIO": 4, "NKE": 12, "NMR": 1, "NOC": 36, "NOK": 1, "NOW": 172, "NTAP": 8,
+    "NTES": 14, "NTRA": 10, "NU": 2, "NUE": 12, "NVDA": 24, "NVO": 8, "NVS": 4,
+    "NXPI": 16, "O": 4, "OKLO": 10, "ORCL": 6, "ORLY": 80, "OXY": 4, "PAAS": 3,
+    "PAM": 1, "PANW": 26, "PATH": 4, "PBR": 1, "PCAR": 8, "PCG": 2, "PDD": 25,
+    "PEP": 18, "PFE": 4, "PG": 15, "PGR": 14, "PH": 36, "PKX": 3, "PLD": 9,
+    "PLTR": 3, "PM": 18, "PPL": 2, "PSA": 24, "PSQ": 4, "PSX": 6, "PYPL": 8,
+    "QCOM": 11, "QQQ": 20, "RBLX": 4, "REGN": 60, "RGTI": 5, "RIO": 4, "RIVN": 4,
+    "RKLB": 5, "ROKU": 13, "ROST": 10, "RTX": 5, "SAN": 1, "SAP": 6, "SATL": 1,
+    "SBS": 2, "SBUX": 12, "SCCO": 4, "SCHW": 6, "SHEL": 4, "SHOP": 107, "SHW": 24,
+    "SID": 1, "SKHY": 10, "SLB": 3, "SLV": 6, "SMH": 16, "SNAP": 1, "SNOW": 30,
+    "SNY": 3, "SO": 4, "SONY": 8, "SOYB": 2, "SPG": 10, "SPGI": 36, "SPOT": 28,
+    "SPY": 20, "SQ": 20, "SQM": 4, "STX": 6, "SU": 2, "SUPV": 1, "SYK": 24,
+    "SYY": 6, "T": 3, "TEAM": 20, "TEM": 6, "TEN": 1, "TEVA": 1, "TGS": 1,
+    "TGT": 12, "TJX": 8, "TLN": 15, "TM": 15, "TMO": 44, "TMUS": 12, "TRIP": 2,
+    "TRV": 14, "TSLA": 15, "TSM": 9, "TTE": 4, "TWLO": 36, "TX": 4, "TXN": 9,
+    "UBER": 4, "UL": 3, "UNH": 33, "UNP": 16, "UPS": 8, "URA": 4, "URBN": 4,
+    "USB": 5, "V": 18, "VALE": 2, "VIG": 10, "VIST": 3, "VLO": 10, "VRTX": 36,
+    "VST": 10, "VZ": 4, "WBA": 3, "WBD": 4, "WDAY": 16, "WDC": 6, "WELL": 10,
+    "WFC": 5, "WM": 12, "WMB": 2, "WMT": 18, "X": 3, "XLE": 2, "XLF": 2,
+    "XLI": 4, "XLK": 6, "XLP": 2, "XLU": 2, "XLV": 4, "XLY": 4, "XOM": 10,
+    "XP": 4, "XPEV": 4, "XSMO": 4, "YPF": 1, "YUM": 10, "ZM": 47, "ZTS": 14
+}
+
+@st.cache_data(ttl=300, show_spinner=False)
+def obtener_cotizaciones_byma_cedears():
+    """
+    Descarga en vivo precios en ARS y volumen operado en BYMA para todos los CEDEARs
+    desde data912.com/live/arg_cedears y obtiene el dólar CCL de referencia.
+    """
+    mapa_byma = {}
+    ccl_ref = None
+    try:
+        rd = requests.get("https://dolarapi.com/v1/dolares", timeout=5)
+        if rd.status_code == 200:
+            for item in rd.json():
+                if str(item.get("casa", "")).lower() == "contadoconliqui":
+                    ccl_ref = float(item.get("venta") or item.get("compra") or 0)
+                    break
+    except Exception:
+        pass
+
+    try:
+        rc = requests.get("https://data912.com/live/arg_cedears", headers=HEADERS, timeout=6)
+        if rc.status_code == 200:
+            for row in rc.json():
+                sym = str(row.get("symbol", "")).strip().upper()
+                if not sym:
+                    continue
+                p_ars = float(row.get("c") or 0)
+                vol_ars = float(row.get("v") or 0)
+                if p_ars > 0:
+                    mapa_byma[sym] = {
+                        "precio_ars": p_ars,
+                        "volumen_ars": vol_ars,
+                        "pct_change": float(row.get("pct_change") or 0)
+                    }
+    except Exception:
+        pass
+
+    return mapa_byma, ccl_ref
+
+def calcular_metricas_cedear_local(ticker, precio_usd, mapa_byma=None, ccl_ref=None):
+    """
+    Calcula precio local del CEDEAR en ARS, ratio oficial, CCL implícito,
+    prima/descuento respecto del CCL de mercado y liquidez diaria en BYMA.
+    """
+    if not ticker or ticker.endswith(".BA") or not precio_usd or precio_usd <= 0:
+        return None
+    if mapa_byma is None or ccl_ref is None:
+        mapa_byma, ccl_ref = obtener_cotizaciones_byma_cedears()
+
+    t_clean = ticker.replace("-", ".")
+    dato_local = mapa_byma.get(ticker) or mapa_byma.get(t_clean)
+    ratio = RATIOS_CEDEAR.get(ticker) or RATIOS_CEDEAR.get(t_clean)
+
+    if not dato_local or not ratio:
+        return None
+
+    p_ars = dato_local["precio_ars"]
+    vol_ars = dato_local["volumen_ars"]
+    ccl_implicito = (p_ars * ratio) / precio_usd
+    prima_pct = ((ccl_implicito / ccl_ref) - 1.0) * 100.0 if (ccl_ref and ccl_ref > 0) else None
+
+    return {
+        "precio_ars": round(p_ars, 2),
+        "ratio": ratio,
+        "ccl_implicito": round(ccl_implicito, 2),
+        "ccl_mercado": round(ccl_ref, 2) if ccl_ref else None,
+        "prima_pct": round(prima_pct, 2) if prima_pct is not None else None,
+        "volumen_ars_m": round(vol_ars / 1_000_000.0, 2),
+    }
