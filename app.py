@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.4 - Radar Técnico Completo (Ajuste Ancho Columna 1 & Paneles Fijos)"
+APP_VERSION = "v20.5 - Radar Técnico Auto-Explicativo (DMI/ADX con Fuerza, Fibonacci & CEDEARs)"
 
 inyectar_css()
 st.markdown('''
@@ -967,8 +967,10 @@ else:
                     h6 += f'<th>{logo_html}{col}</th>'
                 h6 += '</tr>'
                 for idx in df_tec.index:
+                    t_text = TOOLTIPS.get(idx, "")
+                    sty = "cursor: help; border-bottom: 1px dotted #888;" if t_text else ""
                     row_cls = ' class="row-sticky-2"' if idx == "Empresa" else ''
-                    h6 += f'<tr{row_cls}><td class="col-header sticky-col-1">{idx}</td>'
+                    h6 += f'<tr{row_cls}><td class="col-header sticky-col-1" title="{t_text}"><span style="{sty}">{idx}</span></td>'
                     for col in df_tec.columns:
                         val = df_tec.loc[idx, col]; cls = ""
                         if pd.isna(val) or val is None or val == "-":
@@ -979,42 +981,40 @@ else:
                             v_sh = str(val)
                             if "Alcista" in v_sh: cls = "highlight-green"
                             elif "Bajista" in v_sh: cls = "highlight-red"
-                        elif idx == "Dist. EMA 21d / SMA 50d":
+                        elif idx == "Posición Corto/Mediano Plazo":
                             v_sh = str(val)
-                        elif "Dist." in idx:
-                            try:
-                                v_f = float(val)
-                                v_sh = f"{'+' if v_f > 0 else ''}{v_f:.2f}%"
-                                if "200d" in idx and 0 <= v_f <= 6: cls = "highlight-green"
-                            except (ValueError, TypeError):
-                                v_sh = str(val)
-                        elif idx == "RSI (14d) / MACD":
+                            if "Retroceso sano" in v_sh: cls = "highlight-green"
+                            elif "Extendido" in v_sh: cls = "highlight-red"
+                        elif idx == "Posición Largo Plazo (SMA 200d)":
                             v_sh = str(val)
-                            if "Alcista" in v_sh: cls = "highlight-green"
-                            elif "Bajista" in v_sh: cls = "highlight-red"
-                        elif idx == "DMI / ADX (14d)":
+                            if "Zona óptima" in v_sh or "Alcista" in v_sh: cls = "highlight-green"
+                            elif "Debajo" in v_sh: cls = "highlight-red"
+                        elif idx == "Momentum (RSI + MACD)":
                             v_sh = str(val)
-                            if "Alcista Fuerte" in v_sh: cls = "highlight-green"
-                            elif "Bajista Fuerte" in v_sh: cls = "highlight-red"
-                        elif idx in ("Patrón / Nivel Clave", "Fibonacci (Retroceso / Ext.)"):
+                            if "Sobreventa" in v_sh or ("oportunidad" in v_sh and "Alcista" in v_sh): cls = "highlight-green"
+                            elif "Sobrecompra" in v_sh: cls = "highlight-red"
+                        elif idx == "Fuerza Tendencia (DMI / ADX)":
                             v_sh = str(val)
-                            if "Piso" in v_sh or "ATH" in v_sh or "Zona Dorada" in v_sh or "Retroceso 50.0%" in v_sh or "Retroceso 38.2%" in v_sh or "Ext." in v_sh:
+                            if "alcista con fuerza" in v_sh: cls = "highlight-green"
+                            elif "bajista con fuerza" in v_sh: cls = "highlight-red"
+                        elif idx == "Volumen Hoy vs. Promedio":
+                            v_sh = str(val)
+                            if "Alto" in v_sh or "sin presión vendedora" in v_sh: cls = "highlight-green"
+                        elif idx in ("Estructura (18 meses)", "Corrección Fibonacci (18m)"):
+                            v_sh = str(val)
+                            if "Piso" in v_sh or "Zona Dorada" in v_sh or "Retroceso 50.0%" in v_sh or "Retroceso 38.2%" in v_sh or "Ext." in v_sh or "Sobre 38.2%" in v_sh:
                                 cls = "highlight-green"
                             elif "Techo" in v_sh or "Debajo de 61.8%" in v_sh:
                                 cls = "highlight-red"
-                        elif idx == "Stop ATR / Riesgo-Benef.":
+                        elif idx == "Relación Beneficio / Riesgo":
                             v_sh = str(val)
-                            try:
-                                rr_n = float(v_sh.split("(1:")[-1].replace(")", "").strip())
-                                if rr_n >= 2.0: cls = "highlight-green"
-                                elif rr_n < 1.0: cls = "highlight-red"
-                            except Exception:
-                                pass
-                        elif "Entry Score" in idx:
-                            v_e = int(float(val)); v_sh = f"{v_e} / 100"
-                            if v_e >= 75: cls = "highlight-green"
-                            elif v_e < 45: cls = "highlight-red"
-                        elif idx == "Propuesta Acción":
+                            if "Favorable" in v_sh: cls = "highlight-green"
+                            elif "Ajustado" in v_sh: cls = "highlight-red"
+                        elif idx == "Puntaje de Entrada (0-100)":
+                            v_sh = str(val)
+                            if "Muy bueno" in v_sh or "Bueno" in v_sh: cls = "highlight-green"
+                            elif "Desfavorable" in v_sh: cls = "highlight-red"
+                        elif idx == "Conclusión / Qué Hacer":
                             v_sh = str(val)
                             if "🟢" in v_sh: cls = "highlight-green"
                             elif "🔴" in v_sh or "🟠" in v_sh: cls = "highlight-red"
@@ -1044,12 +1044,15 @@ else:
                     stp_u = meta_g.get("stop_atr_usd")
                     dic_t = meta_g.get("dictamen_tec", "-")
                     pat_t = meta_g.get("patron_chartista", "-")
+                    brk_t = meta_g.get("entry_breakdown", "")
+                    brk_line = f"<br><span style='color:#8ba1b6; font-size:0.78rem;'>Desglose Puntaje ({meta_g.get('entry_score', 50)}/100): {brk_t}</span>" if brk_t else ""
                     st.markdown((
-                        f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:10px 14px; font-size:0.84rem; color:#cbd5e1; margin-top:22px;'>"
-                        f"<strong>{dic_t}</strong> &nbsp;|&nbsp; Patrón: <span style='color:#ffd54f;'>{pat_t}</span><br>"
+                        f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:10px 14px; font-size:0.84rem; color:#cbd5e1; margin-top:16px;'>"
+                        f"<strong>{dic_t}</strong> &nbsp;|&nbsp; Estructura: <span style='color:#ffd54f;'>{pat_t}</span><br>"
                         f"Piso ({meta_g.get('tipo_piso_str', '-')}): <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
                         f"Techo ({meta_g.get('tipo_techo_str', '-')}): <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
                         f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span>"
+                        f"{brk_line}"
                         f"</div>"
                     ) if (sop_u and res_u and stp_u) else f"<div style='padding-top:26px; color:#cbd5e1;'><strong>{dic_t}</strong></div>", unsafe_allow_html=True)
 
