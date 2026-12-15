@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v19_3_ttm_strict_entry_score_roic_wacc"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v19_4_ttm_strict_entry_score_roic_wacc_fix"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -832,6 +832,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v19_3_ttm_strict_ent
         roic_wacc_spread = (roic_val - wacc_est) if roic_val is not None else None
 
         # Shareholder Yield = (Dividendos Pagados + Recompras Netas) / Market Cap
+        div_yield_fiel = _calcular_div_yield_fiel(accion, info, p_actual, fv.get("div_yield"))
         buyback_yield = ((buybacks_ttm * fx_fin_to_trade) / mcap) if (buybacks_ttm and mcap and mcap > 0) else 0.0
         div_cash_yield = ((div_paid_ttm * fx_fin_to_trade) / mcap) if (div_paid_ttm and mcap and mcap > 0) else (div_yield_fiel or 0.0)
         shareholder_yield = round(div_cash_yield + buyback_yield, 5) if (div_cash_yield > 0 or buyback_yield > 0) else div_yield_fiel
