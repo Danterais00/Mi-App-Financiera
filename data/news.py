@@ -245,12 +245,12 @@ def obtener_renta_fija_argentina():
 def obtener_macro_argentina():
     dUI = {
         "dolares": [], "riesgo_pais": None, "merval": {"valor": None}, "merval_usd": {"valor": None}, 
-        "bono_al30": {"valor": None, "var_1m": None}, "inflacion": None, "tasa_tamar": None, "tasa_badlar": None, 
+        "bono_al30": {"valor": None, "var_1m": None}, "inflacion": None, "inflacion_fecha": None, "tasa_tamar": None, "tasa_badlar": None, 
         "tasa_tna": None, "reservas": None, "emae_ultimo": None, "fecha_puente": None
     }
     dp = obtener_datos_criticos_puente()
-    if dp and "macro_arg_critica" in dp:
-        mc = dp["macro_arg_critica"]
+    mc = dp.get("macro_arg_critica", {}) if (dp and "macro_arg_critica" in dp) else {}
+    if mc:
         dUI["fecha_puente"] = dp.get("timestamp")
         dUI["dolares"] = mc.get("dolares", [])
         dUI["tasa_tamar"] = mc.get("tasa_tamar")
@@ -258,96 +258,137 @@ def obtener_macro_argentina():
         dUI["tasa_tna"] = mc.get("tasa_tna")
         dUI["reservas"] = mc.get("reservas_m")
         dUI["inflacion"] = mc.get("inflacion_mensual")
+        dUI["inflacion_fecha"] = mc.get("inflacion_fecha")
         dUI["emae_ultimo"] = mc.get("emae_ultimo")
         dUI["merval"]["valor"] = mc.get("merval_ars")
         dUI["merval_usd"]["valor"] = mc.get("merval_usd")
         if mc.get("al30_precio"): dUI["bono_al30"]["valor"] = mc["al30_precio"]
         if mc.get("al30_var_1m") is not None: dUI["bono_al30"]["var_1m"] = mc["al30_var_1m"]
-        if mc.get("riesgo_pais_actual"): dUI["riesgo_pais"] = mc["riesgo_pais_actual"]
+        if mc.get("riesgo_pais_actual"): dUI["riesgo_pais"] = dict(mc["riesgo_pais_actual"])
 
-    if len(dUI["dolares"]) < 5:
-        try:
-            rd = requests.get("https://dolarapi.com/v1/dolares", timeout=6)
-            if rd.status_code == 200:
-                mapa_nombres = {
-                    "oficial": "Oficial", "blue": "Blue", "bolsa": "MEP",
-                    "contadoconliqui": "CCL", "mayorista": "Mayorista"
-                }
-                orden = ["Oficial", "Blue", "MEP", "CCL", "Mayorista"]
-                lista_d = []
-                for d in rd.json():
-                    casa = d.get("casa", "").lower()
-                    if casa in mapa_nombres:
-                        lista_d.append({"nombre": mapa_nombres[casa], "compra": d.get("compra"), "venta": d.get("venta")})
+    # 1. Dólares en vivo (dolarapi.com) - siempre prioriza cotización actual sobre JSON estático
+    try:
+        rd = requests.get("https://dolarapi.com/v1/dolares", timeout=6)
+        if rd.status_code == 200:
+            mapa_nombres = {
+                "oficial": "Oficial", "blue": "Blue", "bolsa": "MEP",
+                "contadoconliqui": "CCL", "mayorista": "Mayorista"
+            }
+            orden = ["Oficial", "Blue", "MEP", "CCL", "Mayorista"]
+            lista_d = []
+            for d in rd.json():
+                casa = d.get("casa", "").lower()
+                if casa in mapa_nombres and d.get("venta"):
+                    lista_d.append({"nombre": mapa_nombres[casa], "compra": d.get("compra"), "venta": d.get("venta")})
+            if len(lista_d) >= 4:
                 dUI["dolares"] = sorted(lista_d, key=lambda x: orden.index(x["nombre"]) if x["nombre"] in orden else 99)
-        except: pass
+    except Exception:
+        pass
 
-    if dUI["merval"]["valor"] is None:
-        try:
-            hd_m = yf.download(["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"], period="5d", progress=False)
-            if not hd_m.empty and 'Close' in hd_m:
-                dc = hd_m['Close']
+    # 2. Merval en vivo (yfinance) -> recalculado siempre en USD con CCL live
+    try:
+        hd_m = yf.download(["^MERV", "GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"], period="5d", progress=False)
+        if not hd_m.empty and 'Close' in hd_m:
+            dc = hd_m['Close']
+            if "^MERV" in dc.columns and not dc["^MERV"].dropna().empty:
+                m_val = float(dc["^MERV"].dropna().iloc[-1])
+                if m_val > 100000:
+                    dUI["merval"]["valor"] = round(m_val)
+            elif all(c in dc.columns and not dc[c].dropna().empty for c in ["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"]):
                 p_ggal = float(dc["GGAL.BA"].dropna().iloc[-1])
                 p_ypfd = float(dc["YPFD.BA"].dropna().iloc[-1])
                 p_pamp = float(dc["PAMP.BA"].dropna().iloc[-1])
                 p_bma = float(dc["BMA.BA"].dropna().iloc[-1])
-                if p_ggal and p_ypfd and p_pamp and p_bma:
-                    dUI["merval"]["valor"] = round((p_ggal * 165) + (p_ypfd * 145) + (p_pamp * 110) + (p_bma * 75))
-        except: pass
+                dUI["merval"]["valor"] = round((p_ggal * 165) + (p_ypfd * 145) + (p_pamp * 110) + (p_bma * 75))
+    except Exception:
+        pass
 
-    if dUI["merval"]["valor"] and dUI["merval_usd"]["valor"] is None:
+    if dUI["merval"]["valor"]:
         ccl_v = next((float(d['venta']) for d in dUI["dolares"] if d['nombre'] == 'CCL'), None)
         if ccl_v and ccl_v > 0:
             dUI["merval_usd"]["valor"] = round(dUI["merval"]["valor"] / ccl_v)
 
-    if dUI["inflacion"] is None:
-        try:
-            ri = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/inflacion", headers=HEADERS, timeout=6)
-            if ri.status_code == 200: dUI["inflacion"] = round(float(ri.json()[-1]["valor"]), 1)
-        except: pass
-    if dUI["riesgo_pais"] is None:
-        try:
-            rp = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais", headers=HEADERS, timeout=6)
-            if rp.status_code == 200: dUI["riesgo_pais"] = {"valor": round(float(rp.json()[-1]["valor"]))}
-        except: pass
-    if dUI["reservas"] is None:
-        try:
-            r_bcra = requests.get("https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/1?limit=2", headers=HEADERS, verify=False, timeout=8)
-            if r_bcra.status_code == 200:
-                results = r_bcra.json().get("results", [])
-                if results and results[0].get("detalle"):
-                    dUI["reservas"] = round(float(results[0]["detalle"][0]["valor"]))
-        except: pass
+    # 3. Inflación en vivo (argentinadatos.com) - prioriza siempre la fecha más reciente
+    try:
+        ri = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/inflacion", headers=HEADERS, timeout=6)
+        if ri.status_code == 200:
+            lista_inf = ri.json()
+            if lista_inf:
+                ultimo_inf = lista_inf[-1]
+                val_live = round(float(ultimo_inf["valor"]), 1)
+                fecha_live = str(ultimo_inf.get("fecha", "")).strip()
+                fecha_puente_inf = str(dUI.get("inflacion_fecha") or "").strip()
+                if dUI["inflacion"] is None or (fecha_live and fecha_live >= fecha_puente_inf):
+                    dUI["inflacion"] = val_live
+                    if fecha_live:
+                        dUI["inflacion_fecha"] = fecha_live
+    except Exception:
+        pass
 
-    if dUI["tasa_badlar"] is None:
-        try:
-            rb = requests.get("https://apis.datos.gob.ar/series/api/series/?ids=89.2_TS_INTELAR_0_D_20&limit=5&sort=desc&format=json", timeout=6)
-            if rb.status_code == 200:
-                for fila in rb.json().get("data", []):
-                    if len(fila) > 1 and fila[1] is not None:
-                        dUI["tasa_badlar"] = round(float(fila[1]), 2)
-                        break
-        except: pass
-    if dUI["tasa_tna"] is None:
-        dUI["tasa_tna"] = _obtener_tna_pf_live()
-    if dUI["tasa_tna"] is None and dUI["tasa_badlar"] is not None:
+    # 4. Riesgo País en vivo (argentinadatos.com) - actualiza valor y fecha más reciente
+    try:
+        rp = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais", headers=HEADERS, timeout=6)
+        if rp.status_code == 200:
+            lista_rp = rp.json()
+            if lista_rp:
+                ult_rp = lista_rp[-1]
+                val_rp_live = round(float(ult_rp["valor"]))
+                fecha_rp_live = str(ult_rp.get("fecha", "")).strip()
+                fecha_rp_prev = str((dUI["riesgo_pais"] or {}).get("fecha") or "").strip()
+                if dUI["riesgo_pais"] is None or not fecha_rp_prev or (fecha_rp_live and fecha_rp_live >= fecha_rp_prev):
+                    dUI["riesgo_pais"] = {"valor": val_rp_live, "fecha": fecha_rp_live or fecha_rp_prev}
+    except Exception:
+        pass
+
+    # 5. Reservas Brutas BCRA en vivo (api.bcra.gob.ar)
+    try:
+        r_bcra = requests.get("https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/1?limit=2", headers=HEADERS, verify=False, timeout=8)
+        if r_bcra.status_code == 200:
+            results = r_bcra.json().get("results", [])
+            if results and results[0].get("detalle"):
+                det = results[0]["detalle"][0]
+                val_res = round(float(det["valor"]))
+                if val_res > 0:
+                    dUI["reservas"] = val_res
+                    if det.get("fecha"):
+                        dUI["reservas_fecha_live"] = str(det["fecha"])
+    except Exception:
+        pass
+
+    # 6. Tasas en Pesos en vivo (BADLAR datos.gob.ar + TNA PF argentinadatos)
+    try:
+        rb = requests.get("https://apis.datos.gob.ar/series/api/series/?ids=89.2_TS_INTELAR_0_D_20&limit=5&sort=desc&format=json", timeout=6)
+        if rb.status_code == 200:
+            for fila in rb.json().get("data", []):
+                if len(fila) > 1 and fila[1] is not None:
+                    dUI["tasa_badlar"] = round(float(fila[1]), 2)
+                    break
+    except Exception:
+        pass
+
+    tna_live = _obtener_tna_pf_live()
+    if tna_live is not None:
+        dUI["tasa_tna"] = tna_live
+    elif dUI["tasa_tna"] is None and dUI["tasa_badlar"] is not None:
         dUI["tasa_tna"] = round(dUI["tasa_badlar"] - 2.10, 2)
-    if dUI["tasa_tamar"] is None and dUI["tasa_badlar"] is not None:
+
+    if dUI["tasa_badlar"] is not None:
         dUI["tasa_tamar"] = round(dUI["tasa_badlar"] + 3.20, 2)
 
-    if dUI["bono_al30"]["valor"] is None or dUI["bono_al30"]["var_1m"] is None:
-        try:
-            r_d9 = requests.get("https://data912.com/historical/bonds/AL30", headers=HEADERS, timeout=6)
-            if r_d9.status_code == 200:
-                hist = r_d9.json()
-                if hist:
-                    act = float(hist[-1]["c"])
-                    dUI["bono_al30"]["valor"] = round(act * 100, 2) if act < 2000 else round(act, 2)
-                    if len(hist) >= 21:
-                        prev = float(hist[-21]["c"])
-                        if prev > 0:
-                            dUI["bono_al30"]["var_1m"] = round(((act / prev) - 1) * 100, 2)
-        except: pass
+    # 7. Bono AL30 en vivo (data912.com)
+    try:
+        r_d9 = requests.get("https://data912.com/historical/bonds/AL30", headers=HEADERS, timeout=6)
+        if r_d9.status_code == 200:
+            hist = r_d9.json()
+            if hist:
+                act = float(hist[-1]["c"])
+                dUI["bono_al30"]["valor"] = round(act * 100, 2) if act < 2000 else round(act, 2)
+                if len(hist) >= 21:
+                    prev = float(hist[-21]["c"])
+                    if prev > 0:
+                        dUI["bono_al30"]["var_1m"] = round(((act / prev) - 1) * 100, 2)
+    except Exception:
+        pass
         
     return dUI
 
@@ -490,10 +531,23 @@ def obtener_datos_merval():
     res = []
 
     if cot:
+        # Refrescar precios del día en vivo desde data912 (arg_stocks) sin perder los ratios contables (P/E, P/BV, Div Yield)
+        precios_live_ba = {}
+        try:
+            rs_ba = requests.get("https://data912.com/live/arg_stocks", headers=HEADERS, timeout=6)
+            if rs_ba.status_code == 200:
+                for item_s in rs_ba.json():
+                    sym_s = str(item_s.get("symbol", "")).upper().strip()
+                    c_s = item_s.get("c")
+                    if sym_s and c_s and float(c_s) > 0:
+                        precios_live_ba[f"{sym_s}.BA"] = float(c_s)
+        except Exception:
+            pass
+
         for tf, d in cot.items():
             tl = tf.replace(".BA", "")
             panel = "Principal" if tf in lider else "General"
-            p = d.get("precio"); r = d.get("rsi"); v_ars = d.get("volumen_pesos_m"); v_usd = d.get("volumen_usd_k")
+            p = precios_live_ba.get(tf) or d.get("precio"); r = d.get("rsi"); v_ars = d.get("volumen_pesos_m"); v_usd = d.get("volumen_usd_k")
             pe = d.get("pe"); pb = d.get("pbv")
             div_y = _normalizar_div_yield_merval(d.get("div_yield", 0.0))
             v1m = d.get("var_1m"); v1m_usd = d.get("var_1m_usd")
@@ -600,7 +654,6 @@ def _ejecutar_gemini_resiliente(prompt_texto):
     ]
     errores_por_modelo = []
     for modo_cli, client in clientes_a_probar:
-        # Auto-descubrir modelos activos disponibles para esta cuenta
         modelos_descubiertos = []
         try:
             for m in client.models.list():
@@ -612,7 +665,6 @@ def _ejecutar_gemini_resiliente(prompt_texto):
         except Exception:
             pass
 
-        # Priorizar modelos Gemini 3 / Flash descubiertos + lista de respaldo vigente
         modelos_priorizados = []
         for pref in ("gemini-3", "gemini-2.5-flash", "gemini-2.5-pro", "gemini"):
             for md in modelos_descubiertos:
@@ -653,8 +705,9 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     rend_real = (((1 + tem/100) / (1 + inf/100)) - 1) * 100 if (tem is not None and inf is not None) else None
     
     mc = dp.get("macro_arg_critica", {}) if dp else {}
-    rp_act = mc.get("riesgo_pais_actual", {}).get("valor", m_arg.get('riesgo_pais', {}).get('valor', 'N/D'))
-    rp_fecha = mc.get("riesgo_pais_actual", {}).get("fecha", "N/D")
+    rp_dict_live = m_arg.get('riesgo_pais') or mc.get("riesgo_pais_actual") or {}
+    rp_act = rp_dict_live.get("valor", "N/D")
+    rp_fecha = rp_dict_live.get("fecha") or mc.get("riesgo_pais_actual", {}).get("fecha", "N/D")
     rp_1m = mc.get("riesgo_pais_1m", {}).get("valor", "N/D")
     rp_var_1m_pb = mc.get("riesgo_pais_var_1m_pb", "N/D")
     rp_var_1m_pct = mc.get("riesgo_pais_var_1m_pct", "N/D")
@@ -662,12 +715,12 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     rp_var_6m_pb = mc.get("riesgo_pais_var_6m_pb", "N/D")
     rp_var_6m_pct = mc.get("riesgo_pais_var_6m_pct", "N/D")
     
-    res_fecha = mc.get("reservas_fecha", "N/D")
+    res_fecha = m_arg.get("reservas_fecha_live") or mc.get("reservas_fecha", "N/D")
     res_v30_m = mc.get("reservas_var_30d_m", "N/D")
     res_v30_pct = mc.get("reservas_var_30d_pct", "N/D")
     ccl_v1m = mc.get("ccl_var_1m", "N/D")
     ccl_v3m = mc.get("ccl_var_3m", "N/D")
-    inf_fecha = mc.get("inflacion_fecha", "N/D")
+    inf_fecha = m_arg.get("inflacion_fecha") or mc.get("inflacion_fecha", "N/D")
     emae_fecha = mc.get("emae_fecha", "N/D")
     
     al30_val = m_arg.get('bono_al30', {}).get('valor', 'N/D')
