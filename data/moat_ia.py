@@ -7,6 +7,7 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=
     """
     Evalúa cualitativamente el Economic Moat (Fuerte / Moderado / Débil),
     Asignación de Capital y Riesgos Específicos anclado en métricas financieras reales.
+    Soporta claves tanto de Google AI Studio ('AIza...') como de Google Cloud / Vertex AI Express ('AQ....').
     """
     api_key = None
     try:
@@ -24,7 +25,15 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=
 
     try:
         from google import genai
-        client = genai.Client(api_key=api_key)
+        api_key = str(api_key).strip().strip('"').strip("'")
+        clientes = []
+        if api_key.startswith("AQ."):
+            try:
+                clientes.append(genai.Client(vertexai=True, api_key=api_key))
+            except Exception:
+                pass
+        clientes.append(genai.Client(api_key=api_key))
+
         modelos_candidatos = [
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
@@ -39,28 +48,29 @@ Responde ÚNICAMENTE con un objeto JSON válido con exactamente estas 4 claves (
 - "capital_allocation": calidad de asignación de capital según su ROIC, dilución/recompras y deuda
 - "riesgos": 2 riesgos estructurales específicos del negocio y su sector"""
 
-        for nombre_modelo in modelos_candidatos:
-            try:
-                resp = client.models.generate_content(
-                    model=nombre_modelo,
-                    contents=prompt
-                )
-                txt = (getattr(resp, "text", None) or "").strip()
-                if not txt:
+        for client in clientes:
+            for nombre_modelo in modelos_candidatos:
+                try:
+                    resp = client.models.generate_content(
+                        model=nombre_modelo,
+                        contents=prompt
+                    )
+                    txt = (getattr(resp, "text", None) or "").strip()
+                    if not txt:
+                        continue
+                    if "```json" in txt:
+                        txt = txt.split("```json")[1].split("```")[0].strip()
+                    elif "```" in txt:
+                        txt = txt.split("```")[1].split("```")[0].strip()
+                    data = json.loads(txt)
+                    return {
+                        "moat": data.get("moat", "Moderado"),
+                        "ventaja": data.get("ventaja", "-"),
+                        "capital_allocation": data.get("capital_allocation", "-"),
+                        "riesgos": data.get("riesgos", "-")
+                    }
+                except Exception:
                     continue
-                if "```json" in txt:
-                    txt = txt.split("```json")[1].split("```")[0].strip()
-                elif "```" in txt:
-                    txt = txt.split("```")[1].split("```")[0].strip()
-                data = json.loads(txt)
-                return {
-                    "moat": data.get("moat", "Moderado"),
-                    "ventaja": data.get("ventaja", "-"),
-                    "capital_allocation": data.get("capital_allocation", "-"),
-                    "riesgos": data.get("riesgos", "-")
-                }
-            except Exception:
-                continue
     except Exception:
         pass
 

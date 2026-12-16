@@ -577,10 +577,20 @@ def _ejecutar_gemini_resiliente(prompt_texto):
         return None, f"No se encontró GEMINI_API_KEY. Claves visibles en st.secrets: {claves_detectadas}"
 
     api_key = str(api_key).strip().strip('"').strip("'")
-    if not api_key.startswith("AIza"):
-        return None, f"La clave cargada en GEMINI_API_KEY tiene formato inválido (longitud {len(api_key)}, debe empezar con 'AIza...')."
+    if not (api_key.startswith("AIza") or api_key.startswith("AQ.")):
+        return None, f"La clave cargada en GEMINI_API_KEY tiene formato no reconocido (longitud {len(api_key)}, debe empezar con 'AIza...' o 'AQ....')."
 
-    client = genai.Client(api_key=api_key)
+    # Claves 'AQ....' pueden pertenecer a Google Cloud / Vertex AI Express o Gemini API; probamos ambos modos
+    clientes_a_probar = []
+    if api_key.startswith("AQ."):
+        try:
+            clientes_a_probar.append(("VertexAI-Express", genai.Client(vertexai=True, api_key=api_key)))
+        except Exception:
+            pass
+        clientes_a_probar.append(("Gemini-API", genai.Client(api_key=api_key)))
+    else:
+        clientes_a_probar.append(("Gemini-API", genai.Client(api_key=api_key)))
+
     modelos_candidatos = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
@@ -588,32 +598,21 @@ def _ejecutar_gemini_resiliente(prompt_texto):
         "gemini-2.0-flash"
     ]
     errores_por_modelo = []
-    for nombre_modelo in modelos_candidatos:
-        try:
-            resp = client.models.generate_content(
-                model=nombre_modelo,
-                contents=prompt_texto
-            )
-            txt = getattr(resp, "text", None)
-            if txt and txt.strip():
-                return txt.strip(), nombre_modelo
-        except Exception as e:
-            errores_por_modelo.append(f"{nombre_modelo}: {str(e)[:180]}")
-            continue
+    for modo_cli, client in clientes_a_probar:
+        for nombre_modelo in modelos_candidatos:
+            try:
+                resp = client.models.generate_content(
+                    model=nombre_modelo,
+                    contents=prompt_texto
+                )
+                txt = getattr(resp, "text", None)
+                if txt and txt.strip():
+                    return txt.strip(), f"{nombre_modelo} ({modo_cli})"
+            except Exception as e:
+                errores_por_modelo.append(f"[{modo_cli}] {nombre_modelo}: {str(e)[:160]}")
+                continue
 
-    # Diagnóstico adicional: listar modelos disponibles para esta API Key
-    modelos_disponibles = []
-    try:
-        for m in client.models.list():
-            m_name = getattr(m, "name", "")
-            if "gemini" in m_name.lower():
-                modelos_disponibles.append(m_name.replace("models/", ""))
-            if len(modelos_disponibles) >= 6:
-                break
-    except Exception as e_list:
-        modelos_disponibles = [f"Error listando modelos: {str(e_list)[:140]}"]
-
-    detalle_error = " | ".join(errores_por_modelo[-2:]) + f" || Modelos habilitados en tu cuenta: {modelos_disponibles}"
+    detalle_error = " | ".join(errores_por_modelo[-3:])
     return None, detalle_error
 
 @st.cache_data(ttl=1800, show_spinner=False)
