@@ -7,7 +7,8 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=
     """
     Evalúa cualitativamente el Economic Moat (Fuerte / Moderado / Débil),
     Asignación de Capital y Riesgos Específicos anclado en métricas financieras reales.
-    Soporta claves tanto de Google AI Studio ('AIza...') como de Google Cloud / Vertex AI Express ('AQ....').
+    Soporta claves tanto de Google AI Studio ('AIza...') como de Google Cloud / Vertex AI Express ('AQ....')
+    con auto-descubrimiento dinámico de modelos activos.
     """
     api_key = None
     try:
@@ -34,10 +35,13 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=
                 pass
         clientes.append(genai.Client(api_key=api_key))
 
-        modelos_candidatos = [
+        modelos_base = [
+            "gemini-3-flash-preview",
+            "gemini-3.0-flash",
+            "gemini-3.1-flash",
             "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-2.0-flash"
+            "gemini-3-pro-preview",
+            "gemini-2.5-pro"
         ]
         evidencia_txt = f"\nEvidencia financiera auditada: {metricas_resumen}" if metricas_resumen else ""
         prompt = f"""Actúa como analista institucional senior de renta variable. Evalúa la empresa {empresa} (Ticker: {ticker}) {sector_info}.{evidencia_txt}
@@ -49,7 +53,27 @@ Responde ÚNICAMENTE con un objeto JSON válido con exactamente estas 4 claves (
 - "riesgos": 2 riesgos estructurales específicos del negocio y su sector"""
 
         for client in clientes:
-            for nombre_modelo in modelos_candidatos:
+            modelos_descubiertos = []
+            try:
+                for m in client.models.list():
+                    m_name = str(getattr(m, "name", "") or "").replace("models/", "").strip()
+                    metodos = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
+                    if "gemini" in m_name.lower() and not any(x in m_name.lower() for x in ("embedding", "imagen", "veo", "aqa", "tts", "audio")):
+                        if not metodos or any("generatecontent" in str(mt).lower() for mt in metodos):
+                            modelos_descubiertos.append(m_name)
+            except Exception:
+                pass
+
+            modelos_priorizados = []
+            for pref in ("gemini-3", "gemini-2.5-flash", "gemini-2.5-pro", "gemini"):
+                for md in modelos_descubiertos:
+                    if pref in md.lower() and md not in modelos_priorizados:
+                        modelos_priorizados.append(md)
+            for mb in modelos_base:
+                if mb not in modelos_priorizados:
+                    modelos_priorizados.append(mb)
+
+            for nombre_modelo in modelos_priorizados[:8]:
                 try:
                     resp = client.models.generate_content(
                         model=nombre_modelo,

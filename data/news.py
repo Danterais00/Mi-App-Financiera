@@ -580,7 +580,6 @@ def _ejecutar_gemini_resiliente(prompt_texto):
     if not (api_key.startswith("AIza") or api_key.startswith("AQ.")):
         return None, f"La clave cargada en GEMINI_API_KEY tiene formato no reconocido (longitud {len(api_key)}, debe empezar con 'AIza...' o 'AQ....')."
 
-    # Claves 'AQ....' pueden pertenecer a Google Cloud / Vertex AI Express o Gemini API; probamos ambos modos
     clientes_a_probar = []
     if api_key.startswith("AQ."):
         try:
@@ -591,15 +590,39 @@ def _ejecutar_gemini_resiliente(prompt_texto):
     else:
         clientes_a_probar.append(("Gemini-API", genai.Client(api_key=api_key)))
 
-    modelos_candidatos = [
+    modelos_base = [
+        "gemini-3-flash-preview",
+        "gemini-3.0-flash",
+        "gemini-3.1-flash",
         "gemini-2.5-flash",
-        "gemini-2.5-flash-lite",
-        "gemini-flash-latest",
-        "gemini-2.0-flash"
+        "gemini-3-pro-preview",
+        "gemini-2.5-pro"
     ]
     errores_por_modelo = []
     for modo_cli, client in clientes_a_probar:
-        for nombre_modelo in modelos_candidatos:
+        # Auto-descubrir modelos activos disponibles para esta cuenta
+        modelos_descubiertos = []
+        try:
+            for m in client.models.list():
+                m_name = str(getattr(m, "name", "") or "").replace("models/", "").strip()
+                metodos = getattr(m, "supported_actions", None) or getattr(m, "supported_generation_methods", None) or []
+                if "gemini" in m_name.lower() and not any(x in m_name.lower() for x in ("embedding", "imagen", "veo", "aqa", "tts", "audio")):
+                    if not metodos or any("generatecontent" in str(mt).lower() for mt in metodos):
+                        modelos_descubiertos.append(m_name)
+        except Exception:
+            pass
+
+        # Priorizar modelos Gemini 3 / Flash descubiertos + lista de respaldo vigente
+        modelos_priorizados = []
+        for pref in ("gemini-3", "gemini-2.5-flash", "gemini-2.5-pro", "gemini"):
+            for md in modelos_descubiertos:
+                if pref in md.lower() and md not in modelos_priorizados:
+                    modelos_priorizados.append(md)
+        for mb in modelos_base:
+            if mb not in modelos_priorizados:
+                modelos_priorizados.append(mb)
+
+        for nombre_modelo in modelos_priorizados[:8]:
             try:
                 resp = client.models.generate_content(
                     model=nombre_modelo,
@@ -609,10 +632,10 @@ def _ejecutar_gemini_resiliente(prompt_texto):
                 if txt and txt.strip():
                     return txt.strip(), f"{nombre_modelo} ({modo_cli})"
             except Exception as e:
-                errores_por_modelo.append(f"[{modo_cli}] {nombre_modelo}: {str(e)[:160]}")
+                errores_por_modelo.append(f"[{modo_cli}] {nombre_modelo}: {str(e)[:150]}")
                 continue
 
-    detalle_error = " | ".join(errores_por_modelo[-3:])
+    detalle_error = " | ".join(errores_por_modelo[:3])
     return None, detalle_error
 
 @st.cache_data(ttl=1800, show_spinner=False)
