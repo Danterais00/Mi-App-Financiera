@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.6 - Inspección Gráfica (EMA9, EMA21, SMA50, SMA200 & Precio Destacado)"
+APP_VERSION = "v20.7 - Diagnóstico Conexión Gemini IA & Inspección Gráfica"
 
 inyectar_css()
 st.markdown('''
@@ -781,7 +781,9 @@ def render_nivel5_ia():
                     with st.expander("📋 Ver Prompt y Datos Crudos Auditados", expanded=False):
                         st.code(resultado_ia.get("prompt", ""), language="markdown")
                 elif modo == "fallback_prompt":
-                    st.warning("Modo Respaldo Activo: Configura `GEMINI_API_KEY` en Streamlit Cloud → Settings → Secrets para redacción automática en pantalla. Aquí tienes el Prompt Maestro con todos los datos reales:")
+                    motivo_fallo = resultado_ia.get("motivo", "Sin detalle técnico.")
+                    st.warning("Modo Respaldo Activo: No se pudo obtener respuesta automática de Gemini. Aquí tienes el diagnóstico técnico y el Prompt Maestro con todos los datos reales:")
+                    st.error(f"🔍 **Diagnóstico de conexión Gemini API:** `{motivo_fallo}`")
                     st.code(resultado_ia.get("contenido", ""), language="markdown")
                 else:
                     st.error(resultado_ia.get("contenido", "Error desconocido."))
