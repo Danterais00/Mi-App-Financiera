@@ -1,3 +1,4 @@
+import os
 import requests
 import feedparser
 import yfinance as yf
@@ -559,23 +560,34 @@ def obtener_noticias_acciones(tickers):
 
 def _ejecutar_gemini_resiliente(prompt_texto):
     if not HAS_GENAI:
-        return None, "Librería google-genai no disponible."
+        return None, "Librería google-genai no está instalada en el entorno."
+
     api_key = None
+    claves_detectadas = []
     try:
+        claves_detectadas = list(st.secrets.keys())
         api_key = st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY")
-    except Exception:
-        api_key = None
+    except Exception as e_sec:
+        claves_detectadas = [f"Error leyendo st.secrets: {e_sec}"]
 
     if not api_key:
-        return None, "No se detectó GEMINI_API_KEY en st.secrets."
+        api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
+
+    if not api_key:
+        return None, f"No se encontró GEMINI_API_KEY. Claves visibles en st.secrets: {claves_detectadas}"
+
+    api_key = str(api_key).strip().strip('"').strip("'")
+    if not api_key.startswith("AIza"):
+        return None, f"La clave cargada en GEMINI_API_KEY tiene formato inválido (longitud {len(api_key)}, debe empezar con 'AIza...')."
 
     client = genai.Client(api_key=api_key)
     modelos_candidatos = [
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
+        "gemini-flash-latest",
         "gemini-2.0-flash"
     ]
-    ultimo_error = ""
+    errores_por_modelo = []
     for nombre_modelo in modelos_candidatos:
         try:
             resp = client.models.generate_content(
@@ -583,12 +595,26 @@ def _ejecutar_gemini_resiliente(prompt_texto):
                 contents=prompt_texto
             )
             txt = getattr(resp, "text", None)
-            if txt:
+            if txt and txt.strip():
                 return txt.strip(), nombre_modelo
         except Exception as e:
-            ultimo_error = str(e)
+            errores_por_modelo.append(f"{nombre_modelo}: {str(e)[:180]}")
             continue
-    return None, ultimo_error
+
+    # Diagnóstico adicional: listar modelos disponibles para esta API Key
+    modelos_disponibles = []
+    try:
+        for m in client.models.list():
+            m_name = getattr(m, "name", "")
+            if "gemini" in m_name.lower():
+                modelos_disponibles.append(m_name.replace("models/", ""))
+            if len(modelos_disponibles) >= 6:
+                break
+    except Exception as e_list:
+        modelos_disponibles = [f"Error listando modelos: {str(e_list)[:140]}"]
+
+    detalle_error = " | ".join(errores_por_modelo[-2:]) + f" || Modelos habilitados en tu cuenta: {modelos_disponibles}"
+    return None, detalle_error
 
 @st.cache_data(ttl=1800, show_spinner=False)
 def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
