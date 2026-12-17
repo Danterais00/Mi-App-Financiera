@@ -481,24 +481,49 @@ def obtener_macro_internacional():
 @st.cache_data(ttl=1800, show_spinner=False)
 def obtener_eventos_macro_eeuu():
     evs = []
+    hoy_fecha = datetime.now().date()
     try:
         r = requests.get("https://nfs.faireconomy.media/ff_calendar_thisweek.xml", headers=HEADERS, timeout=8)
         if r.status_code == 200:
             root = ET.fromstring(r.content)
             for e in root.findall("event"):
                 if (e.find("impact") is not None and e.find("impact").text in ["High", "Medium"]) and (e.find("country") is not None and e.find("country").text == "USD"):
+                    fecha_raw = (e.find("date").text or "").strip() if e.find("date") is not None else ""
+                    hora_raw = (e.find("time").text or "").strip() if e.find("time") is not None else ""
+                    act = (e.find("actual").text or "").strip() if e.find("actual") is not None else ""
+                    forcast = (e.find("forecast").text or "").strip() if e.find("forecast") is not None else ""
+
+                    # Ocultar eventos ya pasados que no traen dato 'actual' publicado
+                    es_pasado = False
+                    if fecha_raw:
+                        try:
+                            f_ev = datetime.strptime(fecha_raw, "%m-%d-%Y").date()
+                            if f_ev < hoy_fecha:
+                                es_pasado = True
+                        except Exception:
+                            pass
+                    if es_pasado and not act:
+                        continue
+
                     tit = e.find("title").text if e.find("title") is not None else ""
-                    act = e.find("actual").text if e.find("actual") is not None else ""
-                    forcast = e.find("forecast").text if e.find("forecast") is not None else ""
                     c_act = "#a3a8b8"
                     if act and forcast:
                         try:
                             av = float(act.replace('%','').replace('B','').replace('K','').replace('M',''))
                             fv = float(forcast.replace('%','').replace('B','').replace('K','').replace('M',''))
                             c_act = "#2ecca6" if av > fv else "#ff6b6b" if av < fv else "#ffd54f"
-                        except: pass
-                    if len(evs)<10: evs.append({"Evento": tit, "Fecha/Hora": f"{e.find('date').text} {e.find('time').text}", "Actual": f"<span style='color:{c_act}; font-weight:bold;'>{act}</span>" if act else "-", "Actual_Raw": act if act else "Pendiente", "Proyección": forcast if forcast else "-"})
-    except: pass
+                        except Exception:
+                            pass
+                    if len(evs) < 10:
+                        evs.append({
+                            "Evento": tit,
+                            "Fecha/Hora": f"{fecha_raw} {hora_raw}".strip(),
+                            "Actual": f"<span style='color:{c_act}; font-weight:bold;'>{act}</span>" if act else "-",
+                            "Actual_Raw": act if act else "Próximo",
+                            "Proyección": forcast if forcast else "-"
+                        })
+    except Exception:
+        pass
     return evs
 
 @st.cache_data(ttl=3600, show_spinner=False)
@@ -812,11 +837,13 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         "3. ASIGNACIÓN RENTA FIJA VS. RENTA VARIABLE (POR PERFIL Y POR MONEDA):\n"
         "   - Debes recomendar explícitamente la distribución sugerida entre Renta Fija y Renta Variable, y dentro de Renta Fija especificar qué instrumentos convienen (Lecaps, Boncaps, Bonos CER, Bonares AL30/AL35, Globales GD30/GD35 u ONs Corporativas) usando únicamente los tickers reales listados en la sección 7.\n"
         "   - Separa obligatoriamente la estrategia en 3 Perfiles (**Conservador**, **Moderado** y **Agresivo**) y dentro de cada perfil distingue entre **Cartera en Pesos (ARS)** y **Cartera en Dólares (USD)**.\n"
-        "   - Criterios técnicos para elegir el instrumento de Renta Fija:\n"
-        "     * Lecaps vs. Boncaps: Lecaps priorizan liquidez y menor duración ante volatilidad cambiaria; Boncaps fijan tasa nominal por más tiempo si se espera desinflación.\n"
-        "     * Bonos CER: protegen poder adquisitivo cuando la inflación mensual supera la tasa efectiva mensual de las Lecaps/PF.\n"
-        "     * Soberanos Hard Dollar (AL30/AL35 Ley ARG vs. GD30/GD35 Ley NY): mayor potencial de compresión de Riesgo País, pero mayor volatilidad. PROHIBIDO inferir una 'prima de legislación' únicamente restando precios entre GD30D y AL30D; aclara que para medirla con rigor se requiere TIR, duration y flujo de fondos.\n"
-        "     * ONs Corporativas y Lecaps/Boncaps sin TIR/VTF en vivo: cuando los datos no incluyan TIR, vencimiento o rating crediticio, preséntalos como *criterios de selección* y NO como recomendación de compra puntual de un ticker específico.\n"
+        "   - Criterios técnicos para elegir el instrumento de Renta Fija (OPCIÓN B - SOLO CRITERIOS, SIN TICKERS DE ONs/LECAPS):\n"
+        "     * Lecaps vs. Boncaps: NO las califiques como 'liquidez inmediata'; aclara que tienen vencimiento fijo y cotización en mercado secundario. Prioriza Lecaps cortas ante volatilidad cambiaria; Boncaps solo si se busca fijar tasa nominal por más plazo ante desinflación.\n"
+        "     * Bonos CER: protegen poder adquisitivo si la inflación esperada futura supera la tasa efectiva mensual de las letras/PF.\n"
+        "     * Soberanos Hard Dollar (AL30/AL35 Ley ARG vs. GD30/GD35 Ley NY): mayor potencial de compresión de Riesgo País, pero mayor volatilidad. PROHIBIDO inferir una 'prima de legislación' restando precios entre GD30D y AL30D; aclara que se requiere TIR, duration y flujo de fondos.\n"
+        "     * ONs Corporativas: PROHIBIDO recomendar un ticker puntual o ubicar ONs de largo plazo en el perfil Conservador como sustituto de liquidez. Define únicamente criterios de selección (calificación crediticia, flujo en dólares, vencimiento y TIR verificada en broker).\n"
+        "     * Prohibido establecer disparadores automáticos (ej. 'si Riesgo País llega a 950 pb rotar todo a ONs' o 'si VIX > 20 evitar toda empresa con deuda'); trata esos niveles solo como *señales de monitoreo*.\n"
+        "     * Rendimiento real del Plazo Fijo: aclara que comparar la TNA actual contra la inflación del último mes publicado es una referencia *ex-post* y no garantiza un rendimiento real positivo futuro.\n"
         "     * Bandas de asignación RF/RV: aclara explícitamente que las proporciones por perfil son *orientativas de referencia* según tolerancia al riesgo y horizonte temporal, no fórmulas matemáticas derivadas de un solo indicador.\n"
         "4. AUDITORÍA DE RENTA VARIABLE:\n"
         "   - Separa calidad de negocio de precio de compra usando Precio vs. Target Price (Upside %), PEG, EV/EBITDA, FCF Yield, Deuda/Patrimonio y liquidez diaria (alertando sobre iliquidez en Panel General).\n\n"
@@ -856,20 +883,16 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         pe_str = f"{m['P/E']}" if m.get('P/E') is not None else "N/D"
         p += f"- {m['Ticker']} ({m['Panel']}): Precio ${m.get('Precio (ARS)','N/D')} | Var 1M USD: {m.get('Var_1M_USD', 'N/D')}% | P/E {pe_str} | P/BV {m['P/BV']} | Vol. diario: ${m.get('Vol. 20d (M ARS)','N/D')} M ARS (USD {m.get('Vol. 20d (K USD)','N/D')} K) | {m['Lectura']}\n"
 
-    p += "\n7. CURVA DE RENTA FIJA ARGENTINA EN VIVO (PESOS Y DÓLARES):\n"
-    if rf_arg and rf_arg.get("pesos"):
-        p += "  * Instrumentos en Pesos (Lecaps, Boncaps, CER):\n"
-        for item in rf_arg["pesos"]:
-            p += f"    - {item['Ticker']} ({item['Segmento']}): Precio ${item['Precio ($)']} | TEM: {item['TEM (%)']} | TNA: {item['TNA (%)']} | Var Día: {item['Var. Día (%)']:+.2f}% | {item['Plazo / Vto']}\n"
-    else:
-        p += "  * Instrumentos en Pesos: Sin cotización en vivo disponible fuera de rueda (evaluar contra TNA PF y TAMAR).\n"
-
+    p += "\n7. SEGMENTOS DE RENTA FIJA ARGENTINA (OPCIÓN B - CRITERIOS POR SEGMENTO; SIN TIR/VTF/RATING EN VIVO):\n"
+    p += "  * Pesos - Lecaps / Boncaps: Sin VTF ni TIR en vivo validados. Recomendar únicamente por *criterio de plazo y tasa neta* comparada contra inflación esperada y CCL.\n"
+    p += "  * Pesos - Bonos CER: Cobertura ante inflación (verificar TIR real y duration antes de operar).\n"
     if rf_arg and rf_arg.get("dolares"):
-        p += "  * Instrumentos en Dólares (Soberanos Bonares/Globales y ONs Corporativas):\n"
-        for item in rf_arg["dolares"]:
-            p += f"    - {item['Ticker']} ({item['Segmento']}): Cotización {item['Moneda']} {item['Precio']} | Var Día: {item['Var. Día (%)']:+.2f}%\n"
-    else:
-        p += f"  * Instrumentos en Dólares: Referencia AL30 ${al30_val} y Riesgo País {rp_act} pb.\n"
+        sob_only = [item for item in rf_arg["dolares"] if "ON " not in item.get("Segmento", "")]
+        if sob_only:
+            p += "  * Dólares - Soberanos (precios de referencia data912.com, sin TIR ni duration en vivo):\n"
+            for item in sob_only:
+                p += f"    - {item['Ticker']} ({item['Segmento']}): {item['Moneda']} {item['Precio']} | Var Día: {item['Var. Día (%)']:+.2f}%\n"
+    p += "  * Dólares - ONs Corporativas: Sin vencimiento, cupón ni calificación crediticia en vivo. Indicar únicamente *criterios de selección* (emisor, rating, flujo en USD y vencimiento).\n"
 
     p += (
         "\n--- ESTRUCTURA OBLIGATORIA DE TU INFORME ---\n"
@@ -879,7 +902,11 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         "Presenta una tabla o bloque claro para cada uno de los 3 perfiles (**Conservador**, **Moderado** y **Agresivo**), "
         "separando explícitamente **Cartera en Pesos (ARS)** y **Cartera en Dólares (USD)**, indicando proporciones orientativas entre Renta Fija y Renta Variable y los instrumentos concretos recomendados (Lecaps, Boncaps, CER, Bonares AL30/AL35, Globales GD30/GD35, ONs o Acciones/CEDEARs) con su justificación fundamental.\n"
         "### 4. Auditoría Fundamental de Renta Variable (Sectores y Acciones)\n"
-        "### 5. Variables Críticas a Monitorear"
+        "### 5. Variables Críticas a Monitorear (solo señales de seguimiento, no disparadores automáticos)\n"
+        "### 6. Limitaciones y Trazabilidad de Datos\n"
+        "Incluye un cierre breve listando las fuentes/fechas de corte usadas (BCRA, ArgentinaDatos, DolarAPI, Data912, yfinance) "
+        "y aclarando explícitamente qué datos NO están disponibles en vivo (TIR, duration, vencimiento y rating crediticio de bonos/ONs; "
+        "morosidad y capital regulatorio bancario; fecha de consenso de Target Prices)."
     )
 
     texto_ia, info_modelo = _ejecutar_gemini_resiliente(p)
