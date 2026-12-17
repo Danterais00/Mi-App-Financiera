@@ -278,6 +278,23 @@ def obtener_macro_argentina():
     except Exception:
         pass
 
+    # 1b. Variaciones históricas de Dólar CCL (1M y 3M) en vivo desde argentinadatos.com
+    try:
+        r_ccl_h = requests.get("https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui", headers=HEADERS, timeout=7)
+        if r_ccl_h.status_code == 200:
+            hist_ccl = [x for x in r_ccl_h.json() if isinstance(x, dict) and x.get("venta") and float(x["venta"]) > 0]
+            if len(hist_ccl) >= 22:
+                ccl_act = float(hist_ccl[-1]["venta"])
+                ccl_1m = float(hist_ccl[-22]["venta"])
+                if ccl_1m > 0:
+                    dUI["ccl_var_1m_live"] = round(((ccl_act / ccl_1m) - 1.0) * 100.0, 2)
+                if len(hist_ccl) >= 64:
+                    ccl_3m = float(hist_ccl[-64]["venta"])
+                    if ccl_3m > 0:
+                        dUI["ccl_var_3m_live"] = round(((ccl_act / ccl_3m) - 1.0) * 100.0, 2)
+    except Exception:
+        pass
+
     # 2. Merval en vivo (yfinance) -> recalculado siempre en USD con CCL live
     try:
         hd_m = yf.download(["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"], period="5d", progress=False)
@@ -380,25 +397,41 @@ def obtener_macro_argentina():
     except Exception:
         pass
 
-    # 6. Tasas en Pesos en vivo (BADLAR datos.gob.ar + TNA PF argentinadatos)
-    try:
-        rb = requests.get("https://apis.datos.gob.ar/series/api/series/?ids=89.2_TS_INTELAR_0_D_20&limit=5&sort=desc&format=json", timeout=6)
-        if rb.status_code == 200:
-            for fila in rb.json().get("data", []):
-                if len(fila) > 1 and fila[1] is not None:
-                    dUI["tasa_badlar"] = round(float(fila[1]), 2)
-                    break
-    except Exception:
-        pass
+    # 6. Tasas en Pesos en vivo desde BCRA v4.0 Monetarias (sin aproximaciones ni spreads inventados)
+    #    7 = BADLAR en pesos bancos privados (TNA), 44 = TAMAR bancos privados (TNA), 12 = Tasas por depósitos a 30 días
+    def _bcra_var_live(var_id):
+        try:
+            r_v = requests.get(f"https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/{var_id}?limit=2", headers=HEADERS, verify=False, timeout=7)
+            if r_v.status_code == 200:
+                res_v = r_v.json().get("results", [])
+                if res_v and res_v[0].get("detalle"):
+                    det_v = res_v[0]["detalle"][0]
+                    if det_v.get("valor") is not None:
+                        return round(float(det_v["valor"]), 2)
+        except Exception:
+            pass
+        return None
 
-    tna_live = _obtener_tna_pf_live()
-    if tna_live is not None:
-        dUI["tasa_tna"] = tna_live
-    elif dUI["tasa_tna"] is None and dUI["tasa_badlar"] is not None:
-        dUI["tasa_tna"] = round(dUI["tasa_badlar"] - 2.10, 2)
+    badlar_bcra = _bcra_var_live(7)
+    if badlar_bcra is not None:
+        dUI["tasa_badlar"] = badlar_bcra
+    else:
+        try:
+            rb = requests.get("https://apis.datos.gob.ar/series/api/series/?ids=89.2_TS_INTELAR_0_D_20&limit=5&sort=desc&format=json", timeout=6)
+            if rb.status_code == 200:
+                for fila in rb.json().get("data", []):
+                    if len(fila) > 1 and fila[1] is not None:
+                        dUI["tasa_badlar"] = round(float(fila[1]), 2)
+                        break
+        except Exception:
+            pass
 
-    if dUI["tasa_badlar"] is not None:
-        dUI["tasa_tamar"] = round(dUI["tasa_badlar"] + 3.20, 2)
+    tamar_bcra = _bcra_var_live(44)
+    dUI["tasa_tamar"] = tamar_bcra if tamar_bcra is not None else dUI.get("tasa_tamar")
+
+    tna_bcra = _bcra_var_live(12)
+    tna_live = tna_bcra if tna_bcra is not None else _obtener_tna_pf_live()
+    dUI["tasa_tna"] = tna_live if tna_live is not None else dUI.get("tasa_tna")
 
     # 7. Bono AL30 en vivo (data912.com)
     try:
@@ -748,8 +781,8 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     res_fecha = m_arg.get("reservas_fecha_live") or mc.get("reservas_fecha", "N/D")
     res_v30_m = m_arg.get("reservas_var_30d_m_live") if m_arg.get("reservas_var_30d_m_live") is not None else mc.get("reservas_var_30d_m", "N/D")
     res_v30_pct = m_arg.get("reservas_var_30d_pct_live") if m_arg.get("reservas_var_30d_pct_live") is not None else mc.get("reservas_var_30d_pct", "N/D")
-    ccl_v1m = mc.get("ccl_var_1m", "N/D")
-    ccl_v3m = mc.get("ccl_var_3m", "N/D")
+    ccl_v1m = m_arg.get("ccl_var_1m_live") if m_arg.get("ccl_var_1m_live") is not None else "N/D"
+    ccl_v3m = m_arg.get("ccl_var_3m_live") if m_arg.get("ccl_var_3m_live") is not None else "N/D"
     inf_fecha = m_arg.get("inflacion_fecha") or mc.get("inflacion_fecha", "N/D")
     emae_fecha = mc.get("emae_fecha", "N/D")
     
@@ -782,8 +815,9 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         "   - Criterios técnicos para elegir el instrumento de Renta Fija:\n"
         "     * Lecaps vs. Boncaps: Lecaps priorizan liquidez y menor duración ante volatilidad cambiaria; Boncaps fijan tasa nominal por más tiempo si se espera desinflación.\n"
         "     * Bonos CER: protegen poder adquisitivo cuando la inflación mensual supera la tasa efectiva mensual de las Lecaps/PF.\n"
-        "     * Soberanos Hard Dollar (AL30/AL35 Ley ARG vs. GD30/GD35 Ley NY): mayor potencial de compresión de Riesgo País (convexidad), pero mayor volatilidad; analizar el spread de legislación entre GD30 y AL30.\n"
-        "     * ONs Corporativas: flujo predecible en dólares con menor volatilidad que el riesgo soberano para perfiles conservadores/moderados.\n"
+        "     * Soberanos Hard Dollar (AL30/AL35 Ley ARG vs. GD30/GD35 Ley NY): mayor potencial de compresión de Riesgo País, pero mayor volatilidad. PROHIBIDO inferir una 'prima de legislación' únicamente restando precios entre GD30D y AL30D; aclara que para medirla con rigor se requiere TIR, duration y flujo de fondos.\n"
+        "     * ONs Corporativas y Lecaps/Boncaps sin TIR/VTF en vivo: cuando los datos no incluyan TIR, vencimiento o rating crediticio, preséntalos como *criterios de selección* y NO como recomendación de compra puntual de un ticker específico.\n"
+        "     * Bandas de asignación RF/RV: aclara explícitamente que las proporciones por perfil son *orientativas de referencia* según tolerancia al riesgo y horizonte temporal, no fórmulas matemáticas derivadas de un solo indicador.\n"
         "4. AUDITORÍA DE RENTA VARIABLE:\n"
         "   - Separa calidad de negocio de precio de compra usando Precio vs. Target Price (Upside %), PEG, EV/EBITDA, FCF Yield, Deuda/Patrimonio y liquidez diaria (alertando sobre iliquidez en Panel General).\n\n"
         "--- DATOS REALES DE MERCADO (SOLO INTERPRETAR, NO INVENTAR) ---\n"
@@ -808,11 +842,13 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         for s in gics[:6]:
             p += f"- {s['Sector']} ({s['ETF']}): Puntaje {s['Score']}/100 | 1M: {s['1M (%)']:+.2f}% | 6M: {s['6M (%)']:+.2f}% | 12M: {s['12M (%)']:+.2f}%\n"
 
-    p += "\n5. EMPRESAS LÍDERES (Precio vs Target, PEG, Múltiplos y Generación de Caja):\n"
-    for v in val.get("USA", []):
-        p += f"- USA {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
-    for v in val.get("ARG", []):
-        p += f"- ARG {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
+    p += "\n5. EMPRESAS LÍDERES (Precio vs Target, PEG, Múltiplos y Generación de Caja; en bancos se prioriza P/BV, ROE y P/E):\n"
+    for pais, lista_v in [("USA", val.get("USA", [])), ("ARG", val.get("ARG", []))]:
+        for v in lista_v:
+            if "Financiero" in str(v.get("Sector", "")):
+                p += f"- {pais} {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | ROE {v['ROE (%)']}\n"
+            else:
+                p += f"- {pais} {v['Activo']} ({v['Sector']}): Precio {v.get('Precio','N/D')} | Target {v.get('Target','N/D')} (Upside {v.get('Upside','N/D')}) | PEG {v.get('PEG','N/D')} | P/E {v['P/E']} | Fwd P/E {v.get('Fwd P/E','N/D')} | P/BV {v.get('P/BV','N/D')} | EV/EBITDA {v.get('EV/EBITDA','N/D')} | FCF Yield {v.get('FCF Yield','N/D')} | Deuda/Patr {v.get('Debt/Eq','N/D')} | ROE {v['ROE (%)']}\n"
         
     p += "\n6. UNIVERSO LOCAL MERVAL (Liquidez diaria en ARS y USD + Múltiplos Contables):\n"
     ti = [m for m in dm if (isinstance(m['RSI'], (int, float)) and m['RSI'] < 38) or (isinstance(m['P/BV'], (int, float)) and m['P/BV'] < 1)][:10]
