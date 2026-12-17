@@ -24,6 +24,7 @@ except ImportError:
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 logging.basicConfig(level=logging.WARNING, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+logging.getLogger("yfinance").setLevel(logging.CRITICAL)
 HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     'Accept': 'application/json, text/plain, */*'
@@ -138,16 +139,8 @@ def obtener_renta_fija_argentina():
                 if spec:
                     try:
                         dias_rest = (datetime.strptime(spec["vto"], "%Y-%m-%d") - hoy).days
-                        vtf = float(spec["vtf"])
                         if dias_rest and dias_rest > 0:
                             plazo_str = f"{dias_rest}d ({spec['vto']})"
-                            if vtf > precio:
-                                factor = vtf / precio
-                                tem_val = ((factor ** (30.0 / dias_rest)) - 1.0) * 100.0
-                                tna_val = (factor - 1.0) * (365.0 / dias_rest) * 100.0
-                                if 0.3 <= tem_val <= 15.0:
-                                    tem_str = f"{tem_val:.2f}%"
-                                    tna_str = f"{tna_val:.1f}%"
                     except Exception:
                         pass
 
@@ -287,14 +280,10 @@ def obtener_macro_argentina():
 
     # 2. Merval en vivo (yfinance) -> recalculado siempre en USD con CCL live
     try:
-        hd_m = yf.download(["^MERV", "GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"], period="5d", progress=False)
+        hd_m = yf.download(["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"], period="5d", progress=False)
         if not hd_m.empty and 'Close' in hd_m:
             dc = hd_m['Close']
-            if "^MERV" in dc.columns and not dc["^MERV"].dropna().empty:
-                m_val = float(dc["^MERV"].dropna().iloc[-1])
-                if m_val > 100000:
-                    dUI["merval"]["valor"] = round(m_val)
-            elif all(c in dc.columns and not dc[c].dropna().empty for c in ["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"]):
+            if all(c in dc.columns and not dc[c].dropna().empty for c in ["GGAL.BA", "YPFD.BA", "PAMP.BA", "BMA.BA"]):
                 p_ggal = float(dc["GGAL.BA"].dropna().iloc[-1])
                 p_ypfd = float(dc["YPFD.BA"].dropna().iloc[-1])
                 p_pamp = float(dc["PAMP.BA"].dropna().iloc[-1])
@@ -325,33 +314,69 @@ def obtener_macro_argentina():
     except Exception:
         pass
 
-    # 4. Riesgo País en vivo (argentinadatos.com) - actualiza valor y fecha más reciente
+    # 4. Riesgo País en vivo (argentinadatos.com) - calcula variaciones 7D, 15D, 1M y 6M sobre el mismo valor actual
     try:
-        rp = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais", headers=HEADERS, timeout=6)
+        rp = requests.get("https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais", headers=HEADERS, timeout=8)
         if rp.status_code == 200:
-            lista_rp = rp.json()
+            lista_rp = [x for x in rp.json() if isinstance(x, dict) and x.get("valor") is not None]
             if lista_rp:
                 ult_rp = lista_rp[-1]
                 val_rp_live = round(float(ult_rp["valor"]))
                 fecha_rp_live = str(ult_rp.get("fecha", "")).strip()
                 fecha_rp_prev = str((dUI["riesgo_pais"] or {}).get("fecha") or "").strip()
+
+                def _rp_hace(dias_atras):
+                    if len(lista_rp) > dias_atras:
+                        base_v = round(float(lista_rp[-1 - dias_atras]["valor"]))
+                        diff_pb = val_rp_live - base_v
+                        diff_pct = round(((val_rp_live / base_v) - 1.0) * 100.0, 1) if base_v > 0 else 0.0
+                        return {"base": base_v, "pb": diff_pb, "pct": diff_pct}
+                    return None
+
+                rp_7d = _rp_hace(5)    # ~5 ruedas (7 días)
+                rp_15d = _rp_hace(11)  # ~11 ruedas (15 días)
+                rp_1m = _rp_hace(22)   # ~22 ruedas (30 días)
+                rp_6m = _rp_hace(126)  # ~126 ruedas (6 meses)
+
+                if rp_1m and rp_1m["pb"] < -15:
+                    tend_rp = "En descenso / comprimiendo"
+                elif rp_1m and rp_1m["pb"] > 15:
+                    tend_rp = "En suba / ampliándose"
+                else:
+                    tend_rp = "Lateral / estable"
+
                 if dUI["riesgo_pais"] is None or not fecha_rp_prev or (fecha_rp_live and fecha_rp_live >= fecha_rp_prev):
-                    dUI["riesgo_pais"] = {"valor": val_rp_live, "fecha": fecha_rp_live or fecha_rp_prev}
+                    dUI["riesgo_pais"] = {
+                        "valor": val_rp_live,
+                        "fecha": fecha_rp_live or fecha_rp_prev,
+                        "var_7d": rp_7d,
+                        "var_15d": rp_15d,
+                        "var_1m": rp_1m,
+                        "var_6m": rp_6m,
+                        "tendencia": tend_rp
+                    }
     except Exception:
         pass
 
-    # 5. Reservas Brutas BCRA en vivo (api.bcra.gob.ar)
+    # 5. Reservas Brutas BCRA en vivo (api.bcra.gob.ar) con variación 30d real
     try:
-        r_bcra = requests.get("https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/1?limit=2", headers=HEADERS, verify=False, timeout=8)
+        r_bcra = requests.get("https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/1?limit=35", headers=HEADERS, verify=False, timeout=8)
         if r_bcra.status_code == 200:
             results = r_bcra.json().get("results", [])
             if results and results[0].get("detalle"):
-                det = results[0]["detalle"][0]
+                det_list = results[0]["detalle"]
+                det = det_list[0]
                 val_res = round(float(det["valor"]))
                 if val_res > 0:
                     dUI["reservas"] = val_res
                     if det.get("fecha"):
                         dUI["reservas_fecha_live"] = str(det["fecha"])
+                    if len(det_list) >= 20:
+                        ref_30 = det_list[min(21, len(det_list) - 1)]
+                        val_res_prev = round(float(ref_30["valor"]))
+                        if val_res_prev > 0:
+                            dUI["reservas_var_30d_m_live"] = val_res - val_res_prev
+                            dUI["reservas_var_30d_pct_live"] = round(((val_res / val_res_prev) - 1.0) * 100.0, 1)
     except Exception:
         pass
 
@@ -708,16 +733,21 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
     rp_dict_live = m_arg.get('riesgo_pais') or mc.get("riesgo_pais_actual") or {}
     rp_act = rp_dict_live.get("valor", "N/D")
     rp_fecha = rp_dict_live.get("fecha") or mc.get("riesgo_pais_actual", {}).get("fecha", "N/D")
-    rp_1m = mc.get("riesgo_pais_1m", {}).get("valor", "N/D")
-    rp_var_1m_pb = mc.get("riesgo_pais_var_1m_pb", "N/D")
-    rp_var_1m_pct = mc.get("riesgo_pais_var_1m_pct", "N/D")
-    rp_6m = mc.get("riesgo_pais_6m", {}).get("valor", "N/D")
-    rp_var_6m_pb = mc.get("riesgo_pais_var_6m_pb", "N/D")
-    rp_var_6m_pct = mc.get("riesgo_pais_var_6m_pct", "N/D")
-    
+    rp_tend = rp_dict_live.get("tendencia", "N/D")
+
+    def _fmt_rp(d_rp):
+        if isinstance(d_rp, dict):
+            return f"{d_rp['pb']:+} pb ({d_rp['pct']:+}%, base {d_rp['base']} pb)"
+        return "N/D"
+
+    rp_7d_str = _fmt_rp(rp_dict_live.get("var_7d"))
+    rp_15d_str = _fmt_rp(rp_dict_live.get("var_15d"))
+    rp_1m_str = _fmt_rp(rp_dict_live.get("var_1m")) if rp_dict_live.get("var_1m") else f"{mc.get('riesgo_pais_var_1m_pb', 'N/D')} pb ({mc.get('riesgo_pais_var_1m_pct', 'N/D')}%)"
+    rp_6m_str = _fmt_rp(rp_dict_live.get("var_6m")) if rp_dict_live.get("var_6m") else f"{mc.get('riesgo_pais_var_6m_pb', 'N/D')} pb ({mc.get('riesgo_pais_var_6m_pct', 'N/D')}%)"
+
     res_fecha = m_arg.get("reservas_fecha_live") or mc.get("reservas_fecha", "N/D")
-    res_v30_m = mc.get("reservas_var_30d_m", "N/D")
-    res_v30_pct = mc.get("reservas_var_30d_pct", "N/D")
+    res_v30_m = m_arg.get("reservas_var_30d_m_live") if m_arg.get("reservas_var_30d_m_live") is not None else mc.get("reservas_var_30d_m", "N/D")
+    res_v30_pct = m_arg.get("reservas_var_30d_pct_live") if m_arg.get("reservas_var_30d_pct_live") is not None else mc.get("reservas_var_30d_pct", "N/D")
     ccl_v1m = mc.get("ccl_var_1m", "N/D")
     ccl_v3m = mc.get("ccl_var_3m", "N/D")
     inf_fecha = m_arg.get("inflacion_fecha") or mc.get("inflacion_fecha", "N/D")
@@ -761,7 +791,7 @@ def _generar_informe_cached(m_arg, m_int, gics, rf_arg):
         f"- Merval: USD {m_arg.get('merval_usd',{}).get('valor','N/D')} | Bono AL30: ${al30_val} (Var 1M: {al30_v1m_str})\n"
         f"- Dólar CCL: ${ccl if ccl else 'N/D'} (Var 1M: {ccl_v1m}% | Var 3M: {ccl_v3m}%) | Brecha CCL vs Oficial: {brecha}\n"
         f"- Reservas Brutas BCRA (al {res_fecha}): USD {m_arg.get('reservas','N/D')} M (Var 30d: {res_v30_m} M / {res_v30_pct}%)\n"
-        f"- Riesgo País (al {rp_fecha}): {rp_act} pb (Var 1M: {rp_var_1m_pb} pb / {rp_var_1m_pct}%, base {rp_1m} pb | Var 6M: {rp_var_6m_pb} pb / {rp_var_6m_pct}%, base {rp_6m} pb)\n"
+        f"- Riesgo País (al {rp_fecha}): {rp_act} pb [{rp_tend}] | Var 7D: {rp_7d_str} | Var 15D: {rp_15d_str} | Var 1M: {rp_1m_str} | Var 6M: {rp_6m_str}\n"
         f"- Tasas Pesos: TAMAR {tamar}% | BADLAR {badlar}% | Plazo Fijo 30D TNA {tna}% ({f'{tem:.2f}%' if tem else 'N/D'} mensual) vs Inflación Mensual (al {inf_fecha}): {inf}% -> Rendimiento Real PF: {f'{rend_real:.2f}%' if rend_real else 'N/D'}\n"
         f"- Actividad Económica EMAE (al {emae_fecha}): {m_arg.get('emae_ultimo','N/D')}\n\n"
         "2. MACRO GLOBAL:\n"
