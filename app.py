@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.7 - Diagnóstico Conexión Gemini IA & Inspección Gráfica"
+APP_VERSION = "v20.16 - Análisis Técnico Optimizado (Sin Redundancias)"
 
 inyectar_css()
 st.markdown('''
@@ -1044,19 +1044,23 @@ else:
                     sop_u = meta_g.get("soporte_usd")
                     res_u = meta_g.get("resistencia_usd")
                     stp_u = meta_g.get("stop_atr_usd")
-                    dic_t = meta_g.get("dictamen_tec", "-")
-                    pat_t = meta_g.get("patron_chartista", "-")
                     brk_t = meta_g.get("entry_breakdown", "")
-                    brk_line = f"<br><span style='color:#8ba1b6; font-size:0.78rem;'>Desglose Puntaje ({meta_g.get('entry_score', 50)}/100): {brk_t}</span>" if brk_t else ""
+                    e_sc_g = meta_g.get("entry_score", 50)
+                    brk_line = f"<span style='color:#8ba1b6; font-size:0.80rem;'>Desglose Puntaje ({e_sc_g}/100): {brk_t}</span>" if brk_t else ""
                     st.markdown((
                         f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:10px 14px; font-size:0.84rem; color:#cbd5e1; margin-top:16px;'>"
-                        f"<strong>{dic_t}</strong> &nbsp;|&nbsp; Estructura: <span style='color:#ffd54f;'>{pat_t}</span><br>"
-                        f"Piso ({meta_g.get('tipo_piso_str', '-')}): <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
-                        f"Techo ({meta_g.get('tipo_techo_str', '-')}): <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
-                        f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span>"
+                        f"Piso: <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
+                        f"Techo: <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
+                        f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span><br>"
                         f"{brk_line}"
                         f"</div>"
-                    ) if (sop_u and res_u and stp_u) else f"<div style='padding-top:26px; color:#cbd5e1;'><strong>{dic_t}</strong></div>", unsafe_allow_html=True)
+                    ) if (sop_u and res_u and stp_u) else f"<div style='padding-top:26px; color:#cbd5e1;'>{brk_line}</div>", unsafe_allow_html=True)
+
+                chk_rows = meta_g.get("checklist_entrada", [])
+                chk_ok = meta_g.get("checklist_ok", 0)
+                if chk_rows:
+                    st.markdown(f"**🎯 Checklist de Entrada ({tk_graf}) — {chk_ok} / 4 señales coinciden**")
+                    st.dataframe(pd.DataFrame(chk_rows), hide_index=True, use_container_width=True)
 
                 recs = meta_g.get("chart_records", [])
                 if recs:
