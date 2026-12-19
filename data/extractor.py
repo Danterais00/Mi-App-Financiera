@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_colors_thickness"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_16_analisis_tecnico_limpio"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -926,6 +926,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_col
         dictamen_tec = "🟡 MANTENER / OBSERVACIÓN"
         entry_score = 50
         entry_label = "Neutral (Esperar confirmación)"
+        checklist_entrada = []
+        checklist_ok = 0
         chart_records = []
 
         try:
@@ -1330,6 +1332,103 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_col
                 else:
                     dictamen_tec = "🟡 ESPERAR CONFIRMACIÓN (Lateral / Sin tendencia)"
 
+                # 9b. Checklist de Entrada (4 Pilares: Volumen, MACD, RSI 44-55, DMI con ADX >= 20)
+                checklist_entrada = []
+                checklist_ok = 0
+
+                if rvol_val is not None:
+                    if rvol_val >= 1.2:
+                        vol_estado = "🟢 Coincide"
+                        vol_lectura = f"Volumen {rvol_val:.2f}x (≥ 1.2x media 20d): confirma interés comprador."
+                        checklist_ok += 1
+                    elif rvol_val >= 1.0:
+                        vol_estado = "🟡 Neutral"
+                        vol_lectura = f"Volumen {rvol_val:.2f}x (en línea con la media, falta confirmación)."
+                    else:
+                        vol_estado = "🔴 No coincide"
+                        vol_lectura = f"Volumen {rvol_val:.2f}x (bajo la media de 20 ruedas)."
+                    checklist_entrada.append({
+                        "Indicador": "Volumen (RVOL 20d)",
+                        "Valor Actual": f"{rvol_val:.2f}x",
+                        "Situación": vol_estado,
+                        "Interpretación": vol_lectura
+                    })
+
+                try:
+                    macd_diff = (macd_line - signal_line).dropna()
+                    if len(macd_diff) >= 6:
+                        macd_act = float(macd_diff.iloc[-1])
+                        cruzo_reciente = any(
+                            float(macd_diff.iloc[i]) > 0 and float(macd_diff.iloc[i - 1]) <= 0
+                            for i in range(-5, 0)
+                        )
+                        if cruzo_reciente and macd_act > 0:
+                            macd_sit = "🟢 Cruce reciente"
+                            macd_lec = "Línea azul cruzó sobre la roja en las últimas 5 ruedas."
+                            checklist_ok += 1
+                        elif macd_act > 0:
+                            macd_sit = "🟡 Vigente"
+                            macd_lec = "Línea azul sobre la roja (cruce ocurrido hace más de 5 ruedas)."
+                        else:
+                            macd_sit = "🔴 En contra"
+                            macd_lec = "Línea azul por debajo de la roja (sin señal de entrada)."
+                        checklist_entrada.append({
+                            "Indicador": "MACD (12, 26, 9)",
+                            "Valor Actual": f"{float(macd_line.iloc[-1]):.2f} / {float(signal_line.iloc[-1]):.2f}",
+                            "Situación": macd_sit,
+                            "Interpretación": macd_lec
+                        })
+                except Exception:
+                    pass
+
+                if rsi_val is not None:
+                    if 44.0 <= rsi_val <= 55.0:
+                        rsi_sit = "🟢 Coincide"
+                        rsi_lec = f"RSI {rsi_val:.1f} dentro de la zona bisagra (44–55)."
+                        checklist_ok += 1
+                    elif rsi_val < 44.0:
+                        rsi_sit = "🟡 Por debajo"
+                        rsi_lec = f"RSI {rsi_val:.1f} (< 44): aún sin recuperar zona neutral."
+                    else:
+                        rsi_sit = "🔴 Extendido"
+                        rsi_lec = f"RSI {rsi_val:.1f} (> 55): fuera del rango de inicio 44–55."
+                    checklist_entrada.append({
+                        "Indicador": "RSI (14d)",
+                        "Valor Actual": f"{rsi_val:.1f}",
+                        "Situación": rsi_sit,
+                        "Interpretación": rsi_lec
+                    })
+
+                try:
+                    if len(df_h) >= 28 and adx_val is not None and di_plus_val is not None and di_minus_val is not None:
+                        di_diff = (plus_di_s - minus_di_s).dropna()
+                        cruzo_dmi_rec = len(di_diff) >= 6 and any(
+                            float(di_diff.iloc[i]) > 0 and float(di_diff.iloc[i - 1]) <= 0
+                            for i in range(-5, 0)
+                        )
+                        if di_plus_val > di_minus_val and adx_val >= 20.0:
+                            if cruzo_dmi_rec:
+                                dmi_sit = "🟢 Cruce reciente + Fuerza"
+                                dmi_lec = f"+DI ({di_plus_val:.1f}) cruzó sobre -DI ({di_minus_val:.1f}) con ADX {adx_val:.0f} (≥ 20)."
+                            else:
+                                dmi_sit = "🟡 Vigente + Fuerza"
+                                dmi_lec = f"+DI ({di_plus_val:.1f}) sobre -DI ({di_minus_val:.1f}) con ADX {adx_val:.0f} (tendencia ya iniciada)."
+                            checklist_ok += 1
+                        elif di_plus_val > di_minus_val and adx_val < 20.0:
+                            dmi_sit = "🟡 Sin fuerza (ADX < 20)"
+                            dmi_lec = f"+DI sobre -DI, pero ADX {adx_val:.0f} no confirma tendencia fuerte."
+                        else:
+                            dmi_sit = "🔴 En contra"
+                            dmi_lec = f"-DI ({di_minus_val:.1f}) domina sobre +DI ({di_plus_val:.1f}) | ADX {adx_val:.0f}."
+                        checklist_entrada.append({
+                            "Indicador": "DMI / ADX (14d)",
+                            "Valor Actual": f"+DI {di_plus_val:.1f} / -DI {di_minus_val:.1f} (ADX {adx_val:.0f})",
+                            "Situación": dmi_sit,
+                            "Interpretación": dmi_lec
+                        })
+                except Exception:
+                    pass
+
                 # 10. Serie compacta (últimas 252 ruedas) para el gráfico interactivo individual
                 df_chart_src = pd.DataFrame({
                     "Fecha": close_s.index,
@@ -1427,9 +1526,7 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_col
             "Posición Corto/Mediano Plazo": txt_corto_med,
             "Posición Largo Plazo (SMA 200d)": txt_largo_200,
             "Distancia Máximo Histórico": txt_ath,
-            "Momentum (RSI + MACD)": txt_mom,
-            "Fuerza Tendencia (DMI / ADX)": dmi_estado,
-            "Volumen Hoy vs. Promedio": txt_vol,
+
             "Estructura (18 meses)": patron_chartista,
             "Corrección Fibonacci (18m)": f"{fib_estado_str} (61.8% CEDEAR: ${fib_cedear_ars:,.0f})" if (fib_estado_str != "-" and fib_cedear_ars) else fib_estado_str,
             "Piso Clave USD (CEDEAR ARS)": f"${soporte_usd:,.2f} (${soporte_cedear_ars:,.0f})" if (soporte_usd and soporte_cedear_ars) else (f"${soporte_usd:,.2f}" if soporte_usd else "-"),
@@ -1492,6 +1589,8 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_6_chart_ema9_col
             "rr_ratio": rr_ratio, "dictamen_tec": dictamen_tec,
             "entry_score": entry_score, "entry_label": entry_label,
             "entry_breakdown": locals().get("entry_breakdown", ""),
+            "checklist_entrada": checklist_entrada,
+            "checklist_ok": checklist_ok,
             "chart_records": chart_records,
             "logo_url": logo_url
         }
