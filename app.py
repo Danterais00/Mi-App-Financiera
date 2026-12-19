@@ -6,7 +6,7 @@ import altair as alt
 from streamlit_option_menu import option_menu
 
 from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
-from data.extractor import descargar_datos_mercado
+from data.extractor import descargar_datos_mercado, analizar_ticker_tecnico_individual
 from models.calculators import calcular_puntajes
 from data.moat_ia import evaluar_moat_y_riesgos_ia
 from data.universo_byma import (
@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.16 - Análisis Técnico Optimizado (Sin Redundancias)"
+APP_VERSION = "v20.17 - Análisis Técnico Independiente & Top 5 Fundamental"
 
 inyectar_css()
 st.markdown('''
@@ -162,44 +162,62 @@ if 'nav_seq_cartera' not in st.session_state:
     st.session_state.nav_seq_cartera = 0
 if 'nav_seq_mercado' not in st.session_state:
     st.session_state.nav_seq_mercado = 0
+if 'nav_seq_tecnico' not in st.session_state:
+    st.session_state.nav_seq_tecnico = 0
 
-OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Análisis Técnico", "Top 5 Elite"]
+OPCIONES_CARTERA = ["Selección de Cartera", "Datos y Valuación", "Comparativa", "Evolución Financiera", "Top 5 Elite"]
+OPCIONES_TECNICO = ["Análisis Técnico"]
 OPCIONES_MERCADO = ["Macro y Renta Fija", "Valuaciones y Sectores", "Screener Merval", "Informe Estratégico IA", "Noticias de Cartera"]
 
 def ir_a_seccion(nombre_seccion):
     st.session_state.seccion_activa = nombre_seccion
-    # Solo renueva el menú de destino para que los menús no se contraigan ni parpadeen
     if nombre_seccion in OPCIONES_CARTERA:
         st.session_state.nav_seq_cartera += 1
+    elif nombre_seccion in OPCIONES_TECNICO:
+        st.session_state.nav_seq_tecnico += 1
     elif nombre_seccion in OPCIONES_MERCADO:
         st.session_state.nav_seq_mercado += 1
 
 en_cartera = st.session_state.seccion_activa in OPCIONES_CARTERA
+en_tecnico = st.session_state.seccion_activa in OPCIONES_TECNICO
 en_mercado = st.session_state.seccion_activa in OPCIONES_MERCADO
 
 idx_cartera_actual = OPCIONES_CARTERA.index(st.session_state.seccion_activa) if en_cartera else 0
+idx_tecnico_actual = OPCIONES_TECNICO.index(st.session_state.seccion_activa) if en_tecnico else 0
 idx_mercado_actual = OPCIONES_MERCADO.index(st.session_state.seccion_activa) if en_mercado else 0
 
 def _on_nav_cartera(key):
     val = st.session_state.get(key)
     if val:
         st.session_state.seccion_activa = val
-        # Si veníamos desde Mercado, desmarcamos Mercado incrementando solo su secuencia
         if not en_cartera:
+            st.session_state.nav_seq_tecnico += 1
+            st.session_state.nav_seq_mercado += 1
+
+def _on_nav_tecnico(key):
+    val = st.session_state.get(key)
+    if val:
+        st.session_state.seccion_activa = val
+        if not en_tecnico:
+            st.session_state.nav_seq_cartera += 1
             st.session_state.nav_seq_mercado += 1
 
 def _on_nav_mercado(key):
     val = st.session_state.get(key)
     if val:
         st.session_state.seccion_activa = val
-        # Si veníamos desde Cartera, desmarcamos Cartera incrementando solo su secuencia
         if not en_mercado:
             st.session_state.nav_seq_cartera += 1
+            st.session_state.nav_seq_tecnico += 1
 
-# Estilos de selección: solo el bloque activo muestra fondo resaltado (evita doble marcado simultáneo)
 estilo_sel_cartera = (
     {"background-color": "#4d8bf0", "color": "#ffffff", "font-weight": "600"}
     if en_cartera else
+    {"background-color": "transparent", "color": "#a3a8b8", "font-weight": "400"}
+)
+estilo_sel_tecnico = (
+    {"background-color": "#a78bfa", "color": "#0b0e14", "font-weight": "700"}
+    if en_tecnico else
     {"background-color": "transparent", "color": "#a3a8b8", "font-weight": "400"}
 )
 estilo_sel_mercado = (
@@ -217,7 +235,7 @@ with st.sidebar:
     option_menu(
         menu_title=None,
         options=OPCIONES_CARTERA,
-        icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'activity', 'trophy'],
+        icons=['house-door', 'buildings', 'bar-chart-line', 'graph-up-arrow', 'trophy'],
         default_index=idx_cartera_actual,
         key=f"nav_cartera_{st.session_state.nav_seq_cartera}",
         on_change=_on_nav_cartera,
@@ -226,6 +244,23 @@ with st.sidebar:
             "icon": {"color": "#a3a8b8", "font-size": "15px"},
             "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
             "nav-link-selected": estilo_sel_cartera,
+        }
+    )
+
+    st.write("")
+    st.markdown("<p style='color:#8ba1b6; font-size:0.75rem; font-weight:700; letter-spacing:0.8px; margin-bottom:4px;'>📡 ANÁLISIS TÉCNICO</p>", unsafe_allow_html=True)
+    option_menu(
+        menu_title=None,
+        options=OPCIONES_TECNICO,
+        icons=['activity'],
+        default_index=idx_tecnico_actual,
+        key=f"nav_tecnico_{st.session_state.nav_seq_tecnico}",
+        on_change=_on_nav_tecnico,
+        styles={
+            "container": {"padding": "0!important", "background-color": "transparent"},
+            "icon": {"color": "#a3a8b8", "font-size": "15px"},
+            "nav-link": {"font-size": "13.5px", "text-align": "left", "margin": "2px 0", "--hover-color": "#1f2430", "color": "#a3a8b8", "white-space": "nowrap"},
+            "nav-link-selected": estilo_sel_tecnico,
         }
     )
 
@@ -810,11 +845,134 @@ def render_noticias_cartera():
         st.info("👈 Primero selecciona tus activos en **Selección de Cartera** y presiona **Sincronizar Datos 🔄**.")
 
 
+
+@st.fragment
+def render_analisis_tecnico_independiente():
+    st.header("📡 Análisis Técnico Independiente (Búsqueda Individual)")
+    st.caption("Ingresá un ticker manualmente (ej.: AAPL, NVDA, MSFT, GGAL, YPFD). Se normaliza automáticamente con el catálogo BYMA y usa una descarga liviana de precios (OHLCV).")
+
+    try:
+        univ_t, _ = obtener_universo_byma()
+        locales_set_t = {u["ticker"] for u in univ_t if u["tipo"] == "Local ARS"}
+    except Exception:
+        locales_set_t = set()
+
+    col_inp, col_btn = st.columns([3.0, 1.0])
+    with col_inp:
+        raw_tk = st.text_input(
+            "Ticker a analizar:",
+            placeholder="Ej: AAPL, VIST, GGAL.BA",
+            label_visibility="collapsed",
+            key="input_ticker_tecnico_indep"
+        )
+    with col_btn:
+        btn_analizar = st.button("Analizar 🔍", type="primary", width="stretch", key="btn_analizar_tec_indep")
+
+    if btn_analizar and raw_tk:
+        tk_norm = normalizar_ticker_byma(raw_tk.strip(), locales_set_t)
+        if tk_norm:
+            st.session_state["ultimo_ticker_tecnico"] = tk_norm
+
+    tk_activo = st.session_state.get("ultimo_ticker_tecnico")
+    if not tk_activo:
+        st.info("Escribí un ticker arriba y presioná **Analizar 🔍** para ver el Checklist de Entrada (4 Pilares), niveles clave y el gráfico interactivo.")
+        return
+
+    with st.spinner(f"Analizando {tk_activo}..."):
+        meta_g = analizar_ticker_tecnico_individual(tk_activo)
+
+    if not meta_g:
+        st.error(f"No se pudo obtener historial de precios suficiente para **{tk_activo}**. Verificá que el ticker exista en Yahoo Finance o BYMA.")
+        return
+
+    p_act = meta_g.get("precio_actual")
+    sop_u = meta_g.get("soporte_usd")
+    res_u = meta_g.get("resistencia_usd")
+    stp_u = meta_g.get("stop_atr_usd")
+    brk_t = meta_g.get("entry_breakdown", "")
+    e_sc_g = meta_g.get("entry_score", 50)
+    tend_w = meta_g.get("tend_semanal", "-")
+
+    st.markdown((
+        f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:12px 16px; font-size:0.86rem; color:#cbd5e1; margin-bottom:12px;'>"
+        f"<strong style='font-size:1.05rem; color:#ffffff;'>{tk_activo}</strong> — "
+        f"Precio: <span style='color:#2ecca6; font-weight:bold;'>${p_act:,.2f}</span> · "
+        f"Tendencia Semanal: <strong>{tend_w}</strong><br>"
+        f"Piso: <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
+        f"Techo: <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
+        f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span><br>"
+        f"<span style='color:#8ba1b6; font-size:0.80rem;'>Desglose Puntaje ({e_sc_g}/100): {brk_t}</span>"
+        f"</div>"
+    ), unsafe_allow_html=True)
+
+    chk_rows = meta_g.get("checklist_entrada", [])
+    chk_ok = meta_g.get("checklist_ok", 0)
+    if chk_rows:
+        st.markdown(f"**🎯 Checklist de Entrada ({tk_activo}) — {chk_ok} / 4 señales coinciden**")
+        st.dataframe(pd.DataFrame(chk_rows), hide_index=True, use_container_width=True)
+
+    recs = meta_g.get("chart_records", [])
+    if recs:
+        df_g = pd.DataFrame(recs)
+        df_g["Fecha"] = pd.to_datetime(df_g["Fecha"])
+        cols_serie = [c for c in ["Precio", "EMA9", "EMA21", "SMA50", "SMA200"] if c in df_g.columns]
+        df_lines = df_g.melt(id_vars=["Fecha"], value_vars=cols_serie, var_name="Serie", value_name="Valor").dropna()
+        escala_colores = alt.Scale(
+            domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+            range=["#ffffff", "#2ecca6", "#ffd54f", "#ff6b6b", "#c084fc"]
+        )
+        escala_grosores = alt.Scale(
+            domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+            range=[3.2, 1.7, 1.7, 1.7, 1.8]
+        )
+        base_price = alt.Chart(df_lines).mark_line().encode(
+            x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%b %y")),
+            y=alt.Y("Valor:Q", title="Precio", scale=alt.Scale(zero=False)),
+            color=alt.Color("Serie:N", scale=escala_colores, legend=alt.Legend(orient="top", title=None)),
+            size=alt.Size("Serie:N", scale=escala_grosores, legend=None),
+            tooltip=[alt.Tooltip("Fecha:T", format="%Y-%m-%d"), "Serie:N", alt.Tooltip("Valor:Q", format="$.2f")]
+        )
+        capas = [base_price]
+        niveles_h = []
+        if meta_g.get("resistencia_usd"):
+            niveles_h.append({"Nivel": f"Techo: {meta_g.get('tipo_techo_str', '')}", "PrecioNivel": meta_g["resistencia_usd"], "Color": "#4d8bf0"})
+        if meta_g.get("soporte_usd"):
+            niveles_h.append({"Nivel": f"Piso: {meta_g.get('tipo_piso_str', '')}", "PrecioNivel": meta_g["soporte_usd"], "Color": "#2ecca6"})
+        if meta_g.get("stop_atr_usd"):
+            niveles_h.append({"Nivel": f"Stop ATR (${meta_g['stop_atr_usd']:,.2f})", "PrecioNivel": meta_g["stop_atr_usd"], "Color": "#ff6b6b"})
+        if meta_g.get("fib_382_usd"):
+            niveles_h.append({"Nivel": f"Fibo 38.2% (${meta_g['fib_382_usd']:,.2f})", "PrecioNivel": meta_g["fib_382_usd"], "Color": "#c084fc"})
+        if meta_g.get("fib_618_usd"):
+            niveles_h.append({"Nivel": f"Fibo 61.8% (${meta_g['fib_618_usd']:,.2f})", "PrecioNivel": meta_g["fib_618_usd"], "Color": "#f472b6"})
+        if meta_g.get("dist_ath") is not None and meta_g["dist_ath"] >= -3.0 and meta_g.get("fib_ext_1272_usd"):
+            niveles_h.append({"Nivel": f"Fibo Ext. 127.2% (${meta_g['fib_ext_1272_usd']:,.2f})", "PrecioNivel": meta_g["fib_ext_1272_usd"], "Color": "#34d399"})
+        if niveles_h:
+            reglas = alt.Chart(pd.DataFrame(niveles_h)).mark_rule(strokeDash=[5, 4], strokeWidth=1.5).encode(
+                y="PrecioNivel:Q",
+                color=alt.Color("Color:N", scale=None),
+                tooltip=["Nivel:N"]
+            )
+            capas.append(reglas)
+        chart_precio = alt.layer(*capas).properties(height=300)
+
+        df_rsi = df_g[["Fecha", "RSI"]].dropna()
+        rsi_line = alt.Chart(df_rsi).mark_line(color="#a78bfa", strokeWidth=1.8).encode(
+            x=alt.X("Fecha:T", title=None, axis=alt.Axis(format="%b %y")),
+            y=alt.Y("RSI:Q", title="RSI (14d)", scale=alt.Scale(domain=[0, 100])),
+            tooltip=[alt.Tooltip("Fecha:T", format="%Y-%m-%d"), alt.Tooltip("RSI:Q", format=".1f")]
+        )
+        bandas_rsi = alt.Chart(pd.DataFrame({"y": [30, 70]})).mark_rule(strokeDash=[3, 3], color="#64748b").encode(y="y:Q")
+        chart_rsi = alt.layer(rsi_line, bandas_rsi).properties(height=120)
+        st.altair_chart(alt.vconcat(chart_precio, chart_rsi).configure_view(strokeOpacity=0), width="stretch")
+
+
 # ==============================================================================
 # ENRUTAMIENTO PRINCIPAL
 # ==============================================================================
 if menu_seccion == "Selección de Cartera":
     render_inicio_seleccion()
+elif menu_seccion == "Análisis Técnico":
+    render_analisis_tecnico_independiente()
 elif menu_seccion == "Macro y Renta Fija":
     render_nivel1_macro()
 elif menu_seccion == "Valuaciones y Sectores":
@@ -1188,7 +1346,6 @@ else:
                             f"{logo_html}"
                             f"<h2 style='margin: 4px 0; color:#ffffff; font-size: 1.6rem;'>{ticker}</h2>"
                             f"<p style='color:#2ecca6; margin:2px 0; font-size: 1.02rem;'><b>Calidad: {item['ScoreTotal']} / 100</b></p>"
-                            f"<p style='color:#4d8bf0; margin:2px 0; font-size: 0.88rem;'><b>Entrada: {ana[ticker].get('entry_score', 50)} / 100</b></p>"
                             f"<p style='color:#8ba1b6; margin:3px 0; font-size: 0.70rem;'>N1: {item['ScoreN1']} · N2: {item['ScoreN2']} · N3: {item['ScoreN3']}</p>"
                             f"<p style='color:{'#2ecca6' if item.get('CoberturaPct', 100) >= 60 else '#ffd54f'}; margin:2px 0; font-size: 0.70rem; font-weight:600;'>{item.get('Sector', 'General')} · Cob: {item.get('CoberturaPct', 100)}%</p>"
                             f"<span style='display:inline-block; margin-top:6px; background-color:{moat_color}20; color:{moat_color}; padding:3px 10px; border-radius:10px; font-size:0.75rem; font-weight:600;'>Moat: {moat_label}</span>"
