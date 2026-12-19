@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_18_checklist_7_pilares"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_19_datos_tecnicos_completo"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1992,7 +1992,12 @@ def analizar_ticker_tecnico_individual(ticker):
         "precio_actual": round(p_actual, 2),
         "tend_semanal": tend_semanal,
         "dist_ath": round(dist_ath, 1) if dist_ath is not None else None,
+        "ath_usd": round(ath, 2) if ath is not None else None,
         "dist_sma": round(dist_sma, 1) if dist_sma is not None else None,
+        "dist_ema21": round(dist_ema21, 1) if dist_ema21 is not None else None,
+        "ema21_usd": round(ema21_val, 2) if ema21_val is not None else None,
+        "dist_sma50": round(dist_sma50, 1) if dist_sma50 is not None else None,
+        "sma50_usd": round(sma50_val, 2) if sma50_val is not None else None,
         "patron_chartista": patron_chartista,
         "fib_estado_str": fib_estado_str,
         "tipo_piso_str": tipo_piso_str,
