@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.18 - Checklist 7 Pilares & Análisis Técnico Independiente"
+APP_VERSION = "v20.19 - Tabla Datos Técnicos & Checklist 7 Pilares"
 
 inyectar_css()
 st.markdown('''
@@ -889,21 +889,54 @@ def render_analisis_tecnico_independiente():
     sop_u = meta_g.get("soporte_usd")
     res_u = meta_g.get("resistencia_usd")
     stp_u = meta_g.get("stop_atr_usd")
+    rr_v = meta_g.get("rr_ratio")
     brk_t = meta_g.get("entry_breakdown", "")
     e_sc_g = meta_g.get("entry_score", 50)
     tend_w = meta_g.get("tend_semanal", "-")
+    pat_t = meta_g.get("patron_chartista", "-")
+    fib_t = meta_g.get("fib_estado_str", "-")
 
-    st.markdown((
-        f"<div style='background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; padding:12px 16px; font-size:0.86rem; color:#cbd5e1; margin-bottom:12px;'>"
-        f"<strong style='font-size:1.05rem; color:#ffffff;'>{tk_activo}</strong> — "
-        f"Precio: <span style='color:#2ecca6; font-weight:bold;'>${p_act:,.2f}</span> · "
-        f"Tendencia Semanal: <strong>{tend_w}</strong><br>"
-        f"Piso: <span style='color:#2ecca6; font-weight:bold;'>${sop_u:,.2f}</span> · "
-        f"Techo: <span style='color:#4d8bf0; font-weight:bold;'>${res_u:,.2f}</span> · "
-        f"Stop ATR: <span style='color:#ff6b6b; font-weight:bold;'>${stp_u:,.2f}</span><br>"
-        f"<span style='color:#8ba1b6; font-size:0.80rem;'>Desglose Puntaje ({e_sc_g}/100): {brk_t}</span>"
-        f"</div>"
-    ), unsafe_allow_html=True)
+    d_ema21 = meta_g.get("dist_ema21")
+    ema21_u = meta_g.get("ema21_usd")
+    d_sma50 = meta_g.get("dist_sma50")
+    sma50_u = meta_g.get("sma50_usd")
+    if d_ema21 is not None and d_sma50 is not None:
+        ema_str = f"{d_ema21:+.1f}% (${ema21_u:,.2f})" if ema21_u else f"{d_ema21:+.1f}%"
+        sma50_str = f"{d_sma50:+.1f}% (${sma50_u:,.2f})" if sma50_u else f"{d_sma50:+.1f}%"
+        ema_sma_val = f"{ema_str} / {sma50_str}"
+    else:
+        ema_sma_val = "-"
+
+    d_ath = meta_g.get("dist_ath")
+    ath_u = meta_g.get("ath_usd")
+    if d_ath is not None:
+        ath_val = f"{d_ath:+.1f}% (${ath_u:,.2f})" if ath_u else f"{d_ath:+.1f}%"
+    else:
+        ath_val = "-"
+
+    piso_techo_val = f"${sop_u:,.2f} / ${res_u:,.2f}" if (sop_u and res_u) else "-"
+    if rr_v is not None and stp_u is not None:
+        rr_val_str = f"1:{rr_v:.2f} (Stop ATR: ${stp_u:,.2f})"
+    elif stp_u is not None:
+        rr_val_str = f"Stop ATR: ${stp_u:,.2f}"
+    else:
+        rr_val_str = "-"
+
+    puntaje_val_str = f"{e_sc_g} / 100 — {brk_t}" if brk_t else f"{e_sc_g} / 100"
+
+    datos_tec_rows = [
+        {"Indicador": "Precio Actual", "Valor": f"${p_act:,.2f}" if p_act is not None else "-"},
+        {"Indicador": "Tendencia Semanal", "Valor": tend_w},
+        {"Indicador": "Dist. EMA 21d / SMA 50d", "Valor": ema_sma_val},
+        {"Indicador": "Dist. Máx. Histórico (ATH)", "Valor": ath_val},
+        {"Indicador": "Patrón / Nivel Clave", "Valor": pat_t},
+        {"Indicador": "Fibonacci (Retroceso / Ext.)", "Valor": fib_t},
+        {"Indicador": "Piso / Techo (USD)", "Valor": piso_techo_val},
+        {"Indicador": "Ratio Riesgo / Beneficio", "Valor": rr_val_str},
+        {"Indicador": "Puntaje de Entrada", "Valor": puntaje_val_str},
+    ]
+    st.markdown(f"**📊 Datos técnicos ({tk_activo})**")
+    st.dataframe(pd.DataFrame(datos_tec_rows), hide_index=True, use_container_width=True)
 
     chk_rows = meta_g.get("checklist_entrada", [])
     chk_ok = meta_g.get("checklist_ok", 0)
