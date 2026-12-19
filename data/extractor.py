@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_16_analisis_tecnico_limpio"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_17_tecnico_independiente"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1604,3 +1604,355 @@ def descargar_datos_mercado(lista_tickers):
     if len(lista_tickers) > 0 and info_validos == 0:
         _descargar_datos_cached.clear()
     return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo
+
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def analizar_ticker_tecnico_individual(ticker):
+    """
+    Descarga liviana (solo historial OHLCV diario) para la sección independiente de Análisis Técnico.
+    Calcula EMAs (9/21), SMAs (50/200), Weinstein semanal, RSI (14d), MACD (12/26/9),
+    DMI/ADX (14d), RVOL (20d), Fibonacci, Pisos/Techos, Stop ATR, Entry Score y Checklist de 4 Pilares.
+    """
+    if not ticker:
+        return None
+    ticker = str(ticker).upper().strip()
+    sesion = _crear_sesion_yahoo()
+    accion = yf.Ticker(ticker, session=sesion)
+
+    try:
+        hist = accion.history(period="max")
+    except Exception:
+        hist = pd.DataFrame()
+
+    if hist is None or hist.empty or len(hist) < 14:
+        return None
+
+    df_h = hist[['Open', 'High', 'Low', 'Close', 'Volume']].dropna(subset=['Close']).copy()
+    if len(df_h) < 14:
+        return None
+
+    close_s = df_h['Close']
+    high_s = df_h['High'] if 'High' in df_h.columns else close_s
+    low_s = df_h['Low'] if 'Low' in df_h.columns else close_s
+    vol_s = df_h['Volume'] if 'Volume' in df_h.columns else pd.Series(dtype=float)
+
+    p_actual = float(close_s.iloc[-1])
+    ath = float(close_s.max())
+    dist_ath = ((p_actual / ath) - 1.0) * 100.0 if ath > 0 else None
+
+    ema9_s = close_s.ewm(span=9, adjust=False).mean()
+    ema21_s = close_s.ewm(span=21, adjust=False).mean()
+    sma50_s = close_s.rolling(window=50).mean()
+    sma200_s = close_s.rolling(window=200).mean()
+
+    ema21_val = float(ema21_s.iloc[-1]) if len(close_s) >= 21 and pd.notna(ema21_s.iloc[-1]) else None
+    ema21_prev5 = float(ema21_s.iloc[-6]) if len(close_s) >= 26 and pd.notna(ema21_s.iloc[-6]) else None
+    sma50_val = float(sma50_s.iloc[-1]) if len(close_s) >= 50 and pd.notna(sma50_s.iloc[-1]) else None
+    sma50_prev10 = float(sma50_s.iloc[-11]) if len(close_s) >= 60 and pd.notna(sma50_s.iloc[-11]) else None
+    sma200_val = float(sma200_s.iloc[-1]) if len(close_s) >= 200 and pd.notna(sma200_s.iloc[-1]) else None
+
+    dist_ema21 = ((p_actual / ema21_val) - 1.0) * 100.0 if (ema21_val and ema21_val > 0) else None
+    dist_sma50 = ((p_actual / sma50_val) - 1.0) * 100.0 if (sma50_val and sma50_val > 0) else None
+    dist_sma = ((p_actual / sma200_val) - 1.0) * 100.0 if (sma200_val and sma200_val > 0) else None
+
+    tend_semanal = "Sin datos semanales"
+    try:
+        close_w = close_s.resample('W-FRI').last().dropna()
+        if len(close_w) >= 34:
+            sma30w_s = close_w.rolling(window=30).mean()
+            sma30w_act = float(sma30w_s.iloc[-1])
+            sma30w_prev = float(sma30w_s.iloc[-5])
+            pendiente_w = (sma30w_act / sma30w_prev) - 1.0 if sma30w_prev > 0 else 0.0
+            if p_actual > sma30w_act and pendiente_w > 0.003:
+                tend_semanal = "Etapa 2: Alcista ▲"
+            elif p_actual < sma30w_act and pendiente_w < -0.003:
+                tend_semanal = "Etapa 4: Bajista ▼"
+            else:
+                tend_semanal = "Etapa 1/3: Lateral ●"
+    except Exception:
+        pass
+
+    delta = close_s.diff()
+    gain = delta.where(delta > 0, 0.0).ewm(alpha=1/14, adjust=False).mean()
+    loss = (-delta.where(delta < 0, 0.0)).ewm(alpha=1/14, adjust=False).mean()
+    rs_series = gain / loss.replace(0, np.nan)
+    rsi_series = (100.0 - (100.0 / (1.0 + rs_series))).fillna(100.0)
+    rsi_val = float(rsi_series.iloc[-1])
+
+    ema12 = close_s.ewm(span=12, adjust=False).mean()
+    ema26 = close_s.ewm(span=26, adjust=False).mean()
+    macd_line = ema12 - ema26
+    signal_line = macd_line.ewm(span=9, adjust=False).mean()
+    macd_hist = float(macd_line.iloc[-1] - signal_line.iloc[-1])
+    macd_estado = ("Alcista ▲" if macd_hist > 0 else "Alcista") if float(macd_line.iloc[-1]) > float(signal_line.iloc[-1]) else "Bajista ▼"
+
+    tr_s = pd.concat([
+        high_s - low_s,
+        (high_s - close_s.shift(1)).abs(),
+        (low_s - close_s.shift(1)).abs()
+    ], axis=1).max(axis=1)
+    atr14_s = tr_s.ewm(alpha=1/14, adjust=False).mean()
+    atr14 = float(atr14_s.iloc[-1]) if len(tr_s) >= 14 else (p_actual * 0.03)
+
+    adx_val, di_plus_val, di_minus_val = None, None, None
+    plus_di_s, minus_di_s = None, None
+    dmi_estado = "-"
+    if len(df_h) >= 28:
+        up_move = high_s.diff()
+        down_move = -low_s.diff()
+        plus_dm = up_move.where((up_move > down_move) & (up_move > 0), 0.0)
+        minus_dm = down_move.where((down_move > up_move) & (down_move > 0), 0.0)
+        atr_safe = atr14_s.replace(0, np.nan)
+        plus_di_s = 100.0 * (plus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_safe)
+        minus_di_s = 100.0 * (minus_dm.ewm(alpha=1/14, adjust=False).mean() / atr_safe)
+        dx_s = 100.0 * ((plus_di_s - minus_di_s).abs() / (plus_di_s + minus_di_s).replace(0, np.nan))
+        adx_s = dx_s.ewm(alpha=1/14, adjust=False).mean()
+        if pd.notna(adx_s.iloc[-1]) and pd.notna(plus_di_s.iloc[-1]) and pd.notna(minus_di_s.iloc[-1]):
+            adx_val = round(float(adx_s.iloc[-1]), 1)
+            di_plus_val = round(float(plus_di_s.iloc[-1]), 1)
+            di_minus_val = round(float(minus_di_s.iloc[-1]), 1)
+            if adx_val >= 25.0:
+                dmi_estado = f"Tendencia alcista con fuerza (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Tendencia bajista con fuerza (ADX {adx_val:.0f})"
+            elif adx_val >= 20.0:
+                dmi_estado = f"Tendencia alcista moderada / estable (ADX {adx_val:.0f})" if di_plus_val > di_minus_val else f"Tendencia bajista moderada (ADX {adx_val:.0f})"
+            else:
+                dmi_estado = f"Sin fuerza / lateralizando (ADX {adx_val:.0f})"
+
+    rvol_val = None
+    if not vol_s.empty and len(vol_s) >= 20:
+        vol_prom20 = float(vol_s.tail(20).mean())
+        if vol_prom20 > 0:
+            rvol_val = round(float(vol_s.iloc[-1]) / vol_prom20, 2)
+
+    ventana_chart = df_h.tail(378)
+    lows_w = ventana_chart['Low'] if 'Low' in ventana_chart.columns else ventana_chart['Close']
+    highs_w = ventana_chart['High'] if 'High' in ventana_chart.columns else ventana_chart['Close']
+
+    pivotes_min = []
+    roll_min_15 = lows_w.rolling(15, center=True).min()
+    for idx_i in range(len(lows_w)):
+        if pd.notna(roll_min_15.iloc[idx_i]) and lows_w.iloc[idx_i] == roll_min_15.iloc[idx_i]:
+            val_m = float(lows_w.iloc[idx_i])
+            if not pivotes_min or (idx_i - pivotes_min[-1][0]) >= 15:
+                pivotes_min.append((idx_i, val_m))
+            elif val_m < pivotes_min[-1][1]:
+                pivotes_min[-1] = (idx_i, val_m)
+
+    pivotes_max = []
+    roll_max_15 = highs_w.rolling(15, center=True).max()
+    for idx_i in range(len(highs_w)):
+        if pd.notna(roll_max_15.iloc[idx_i]) and highs_w.iloc[idx_i] == roll_max_15.iloc[idx_i]:
+            val_x = float(highs_w.iloc[idx_i])
+            if not pivotes_max or (idx_i - pivotes_max[-1][0]) >= 15:
+                pivotes_max.append((idx_i, val_x))
+            elif val_x > pivotes_max[-1][1]:
+                pivotes_max[-1] = (idx_i, val_x)
+
+    piso_multiple_usd, techo_multiple_usd = None, None
+    patrones_detectados = []
+    if len(pivotes_min) >= 2:
+        ultimos_mins = pivotes_min[-6:]
+        mejor_c = []
+        for _, base_v in ultimos_mins:
+            cl = [v for _, v in ultimos_mins if abs(v - base_v) / base_v <= 0.025]
+            if len(cl) >= len(mejor_c):
+                mejor_c = cl
+        if len(mejor_c) >= 3:
+            piso_multiple_usd = round(float(np.mean(mejor_c)), 2)
+            patrones_detectados.append(f"Triple Piso (${piso_multiple_usd:,.2f})")
+        elif len(mejor_c) == 2:
+            piso_multiple_usd = round(float(np.mean(mejor_c)), 2)
+            patrones_detectados.append(f"Doble Piso (${piso_multiple_usd:,.2f})")
+
+    if len(pivotes_max) >= 2:
+        ultimos_maxs = pivotes_max[-6:]
+        mejor_cx = []
+        for _, base_x in ultimos_maxs:
+            cl = [v for _, v in ultimos_maxs if abs(v - base_x) / base_x <= 0.025]
+            if len(cl) >= len(mejor_cx):
+                mejor_cx = cl
+        if len(mejor_cx) >= 3:
+            techo_multiple_usd = round(float(np.mean(mejor_cx)), 2)
+            patrones_detectados.append(f"Triple Techo (${techo_multiple_usd:,.2f})")
+        elif len(mejor_cx) == 2:
+            techo_multiple_usd = round(float(np.mean(mejor_cx)), 2)
+            patrones_detectados.append(f"Doble Techo (${techo_multiple_usd:,.2f})")
+
+    soportes_cand = [v for _, v in pivotes_min if v < p_actual * 0.99]
+    if piso_multiple_usd and piso_multiple_usd < p_actual * 1.02:
+        soporte_usd = piso_multiple_usd
+    elif soportes_cand:
+        soporte_usd = round(max(soportes_cand[-3:]), 2)
+    else:
+        soporte_usd = round(float(lows_w.tail(252).quantile(0.12)), 2)
+    if soporte_usd >= p_actual:
+        soporte_usd = round(p_actual * 0.92, 2)
+
+    techos_cand = [v for _, v in pivotes_max if v > p_actual * 1.01]
+    if techo_multiple_usd and techo_multiple_usd > p_actual * 0.985:
+        resistencia_usd = techo_multiple_usd
+    elif techos_cand:
+        resistencia_usd = round(min(techos_cand[-3:]), 2)
+    else:
+        resistencia_usd = round(ath, 2)
+    if resistencia_usd <= p_actual:
+        resistencia_usd = round(max(ath, p_actual * 1.10), 2)
+
+    ema21_alc = ema21_val is not None and ema21_prev5 is not None and ema21_val > ema21_prev5
+    sma50_alc = sma50_val is not None and sma50_prev10 is not None and sma50_val > sma50_prev10
+    if ema21_alc and dist_ema21 is not None and -2.5 <= dist_ema21 <= 3.0:
+        tipo_piso_str = f"Dinámico EMA21 (${ema21_val:,.2f})"
+    elif sma50_alc and dist_sma50 is not None and -3.5 <= dist_sma50 <= 3.5:
+        tipo_piso_str = f"Dinámico SMA50 (${sma50_val:,.2f})"
+    elif piso_multiple_usd:
+        tipo_piso_str = f"Estático Múltiple (${soporte_usd:,.2f})"
+    else:
+        tipo_piso_str = f"Estático Pivote (${soporte_usd:,.2f})"
+
+    tipo_techo_str = f"En Máx. Histórico ATH (${ath:,.2f})" if (dist_ath is not None and dist_ath >= -1.5) else f"Estático (${resistencia_usd:,.2f})"
+
+    fib_382_usd, fib_500_usd, fib_618_usd, fib_ext_1272_usd, fib_ext_1618_usd = None, None, None, None, None
+    fib_estado_str = "-"
+    swing_low_fib = float(lows_w.min())
+    swing_high_fib = float(highs_w.max())
+    rango_fib = swing_high_fib - swing_low_fib
+    if rango_fib > 0 and swing_high_fib > 0:
+        fib_382_usd = round(swing_high_fib - 0.382 * rango_fib, 2)
+        fib_500_usd = round(swing_high_fib - 0.500 * rango_fib, 2)
+        fib_618_usd = round(swing_high_fib - 0.618 * rango_fib, 2)
+        fib_ext_1272_usd = round(swing_high_fib + 0.272 * rango_fib, 2)
+        fib_ext_1618_usd = round(swing_high_fib + 0.618 * rango_fib, 2)
+        if abs(p_actual - fib_618_usd) / p_actual <= 0.03:
+            fib_estado_str = f"Zona Dorada 61.8% (${fib_618_usd:,.2f})"
+        elif abs(p_actual - fib_500_usd) / p_actual <= 0.03:
+            fib_estado_str = f"Retroceso 50.0% (${fib_500_usd:,.2f})"
+        elif abs(p_actual - fib_382_usd) / p_actual <= 0.03:
+            fib_estado_str = f"Retroceso 38.2% (${fib_382_usd:,.2f})"
+        else:
+            fib_estado_str = f"38.2%: ${fib_382_usd:,.2f} | 61.8%: ${fib_618_usd:,.2f}"
+
+    patron_chartista = " | ".join(patrones_detectados[:2]) if patrones_detectados else f"ATH: ${ath:,.2f} ({dist_ath:+.1f}%)"
+    stop_atr_usd = round(max(0.01, soporte_usd - (1.5 * atr14)), 2)
+    riesgo_usd = max(0.01, p_actual - stop_atr_usd)
+    objetivo_tec = fib_ext_1272_usd if (dist_ath is not None and dist_ath >= -1.5 and fib_ext_1272_usd and fib_ext_1272_usd > p_actual) else resistencia_usd
+    rr_ratio = round(max(0.0, objetivo_tec - p_actual) / riesgo_usd, 2) if riesgo_usd > 0 else None
+
+    rs_spy_6m = None
+    try:
+        hist_spy = yf.Ticker("SPY", session=sesion).history(period="1y")['Close']
+        if len(hist_spy) >= 126 and len(close_s) >= 126:
+            ret_6m_act = (float(close_s.iloc[-1]) / float(close_s.iloc[-126])) - 1.0
+            ret_6m_spy = (float(hist_spy.iloc[-1]) / float(hist_spy.iloc[-126])) - 1.0
+            rs_spy_6m = round((ret_6m_act - ret_6m_spy) * 100.0, 2)
+    except Exception:
+        pass
+
+    pts_tend = 23.0 if (sma200_val and sma50_val and p_actual > sma200_val and sma50_val > sma200_val) else (18.0 if (sma200_val and p_actual > sma200_val) else 8.0)
+    pts_mom = 21.0 if (32.0 <= rsi_val <= 48.0) else (19.0 if rsi_val < 32.0 else (15.0 if rsi_val <= 62.0 else (9.0 if rsi_val <= 70.0 else 3.0)))
+    if "Alcista" in macd_estado:
+        pts_mom = min(25.0, pts_mom + 4.0)
+    pts_dmi = 20.0 if (di_plus_val and di_minus_val and adx_val and di_plus_val > di_minus_val and adx_val >= 25.0) else (15.0 if (di_plus_val and di_minus_val and adx_val and di_plus_val > di_minus_val and adx_val >= 18.0) else 8.0)
+    pts_rs = 15.0 if (rs_spy_6m is not None and rs_spy_6m >= 10.0) else (11.0 if (rs_spy_6m is not None and rs_spy_6m >= 0.0) else 6.0)
+    pts_rr = 10.0 if (rr_ratio is not None and rr_ratio >= 2.2) else (8.0 if (rr_ratio is not None and rr_ratio >= 1.5) else 5.0)
+    entry_score = int(round(min(100.0, max(0.0, pts_tend + pts_mom + pts_dmi + pts_rs + pts_rr))))
+    entry_breakdown = (
+        f"Tendencia {int(round(pts_tend))}/30 · Momentum {int(round(pts_mom))}/25 · "
+        f"Fuerza ADX {int(round(pts_dmi))}/20 · Rel. SPY {int(round(pts_rs))}/15 · Benef./Riesgo {int(round(pts_rr))}/10"
+    )
+
+    checklist_entrada = []
+    checklist_ok = 0
+    if rvol_val is not None:
+        if rvol_val >= 1.2:
+            vol_estado, vol_lectura = "🟢 Coincide", f"Volumen {rvol_val:.2f}x (≥ 1.2x media 20d): confirma interés comprador."
+            checklist_ok += 1
+        elif rvol_val >= 1.0:
+            vol_estado, vol_lectura = "🟡 Neutral", f"Volumen {rvol_val:.2f}x (en línea con la media, falta confirmación)."
+        else:
+            vol_estado, vol_lectura = "🔴 No coincide", f"Volumen {rvol_val:.2f}x (bajo la media de 20 ruedas)."
+        checklist_entrada.append({"Indicador": "Volumen (RVOL 20d)", "Valor Actual": f"{rvol_val:.2f}x", "Situación": vol_estado, "Interpretación": vol_lectura})
+
+    try:
+        macd_diff = (macd_line - signal_line).dropna()
+        if len(macd_diff) >= 6:
+            macd_act = float(macd_diff.iloc[-1])
+            cruzo_reciente = any(float(macd_diff.iloc[i]) > 0 and float(macd_diff.iloc[i - 1]) <= 0 for i in range(-5, 0))
+            if cruzo_reciente and macd_act > 0:
+                macd_sit, macd_lec = "🟢 Cruce reciente", "Línea azul cruzó sobre la roja en las últimas 5 ruedas."
+                checklist_ok += 1
+            elif macd_act > 0:
+                macd_sit, macd_lec = "🟡 Vigente", "Línea azul sobre la roja (cruce ocurrido hace más de 5 ruedas)."
+            else:
+                macd_sit, macd_lec = "🔴 En contra", "Línea azul por debajo de la roja (sin señal de entrada)."
+            checklist_entrada.append({"Indicador": "MACD (12, 26, 9)", "Valor Actual": f"{float(macd_line.iloc[-1]):.2f} / {float(signal_line.iloc[-1]):.2f}", "Situación": macd_sit, "Interpretación": macd_lec})
+    except Exception:
+        pass
+
+    if 44.0 <= rsi_val <= 55.0:
+        rsi_sit, rsi_lec = "🟢 Coincide", f"RSI {rsi_val:.1f} dentro de la zona bisagra (44–55)."
+        checklist_ok += 1
+    elif rsi_val < 44.0:
+        rsi_sit, rsi_lec = "🟡 Por debajo", f"RSI {rsi_val:.1f} (< 44): aún sin recuperar zona neutral."
+    else:
+        rsi_sit, rsi_lec = "🔴 Extendido", f"RSI {rsi_val:.1f} (> 55): fuera del rango de inicio 44–55."
+    checklist_entrada.append({"Indicador": "RSI (14d)", "Valor Actual": f"{rsi_val:.1f}", "Situación": rsi_sit, "Interpretación": rsi_lec})
+
+    if plus_di_s is not None and minus_di_s is not None and adx_val is not None and di_plus_val is not None and di_minus_val is not None:
+        di_diff = (plus_di_s - minus_di_s).dropna()
+        cruzo_dmi_rec = len(di_diff) >= 6 and any(float(di_diff.iloc[i]) > 0 and float(di_diff.iloc[i - 1]) <= 0 for i in range(-5, 0))
+        if di_plus_val > di_minus_val and adx_val >= 20.0:
+            if cruzo_dmi_rec:
+                dmi_sit, dmi_lec = "🟢 Cruce reciente + Fuerza", f"+DI ({di_plus_val:.1f}) cruzó sobre -DI ({di_minus_val:.1f}) con ADX {adx_val:.0f} (≥ 20)."
+            else:
+                dmi_sit, dmi_lec = "🟡 Vigente + Fuerza", f"+DI ({di_plus_val:.1f}) sobre -DI ({di_minus_val:.1f}) con ADX {adx_val:.0f} (tendencia ya iniciada)."
+            checklist_ok += 1
+        elif di_plus_val > di_minus_val and adx_val < 20.0:
+            dmi_sit, dmi_lec = "🟡 Sin fuerza (ADX < 20)", f"+DI sobre -DI, pero ADX {adx_val:.0f} no confirma tendencia fuerte."
+        else:
+            dmi_sit, dmi_lec = "🔴 En contra", f"-DI ({di_minus_val:.1f}) domina sobre +DI ({di_plus_val:.1f}) | ADX {adx_val:.0f}."
+        checklist_entrada.append({"Indicador": "DMI / ADX (14d)", "Valor Actual": f"+DI {di_plus_val:.1f} / -DI {di_minus_val:.1f} (ADX {adx_val:.0f})", "Situación": dmi_sit, "Interpretación": dmi_lec})
+
+    chart_records = []
+    df_chart_src = pd.DataFrame({
+        "Fecha": close_s.index,
+        "Precio": close_s.values,
+        "EMA9": ema9_s.values,
+        "EMA21": ema21_s.values,
+        "SMA50": sma50_s.values,
+        "SMA200": sma200_s.values,
+        "RSI": rsi_series.values
+    }).tail(252)
+    for _, r_c in df_chart_src.iterrows():
+        chart_records.append({
+            "Fecha": r_c["Fecha"].strftime("%Y-%m-%d") if hasattr(r_c["Fecha"], "strftime") else str(r_c["Fecha"])[:10],
+            "Precio": round(float(r_c["Precio"]), 2),
+            "EMA9": round(float(r_c["EMA9"]), 2) if pd.notna(r_c["EMA9"]) else None,
+            "EMA21": round(float(r_c["EMA21"]), 2) if pd.notna(r_c["EMA21"]) else None,
+            "SMA50": round(float(r_c["SMA50"]), 2) if pd.notna(r_c["SMA50"]) else None,
+            "SMA200": round(float(r_c["SMA200"]), 2) if pd.notna(r_c["SMA200"]) else None,
+            "RSI": round(float(r_c["RSI"]), 1) if pd.notna(r_c["RSI"]) else None,
+        })
+
+    return {
+        "ticker": ticker,
+        "precio_actual": round(p_actual, 2),
+        "tend_semanal": tend_semanal,
+        "dist_ath": round(dist_ath, 1) if dist_ath is not None else None,
+        "dist_sma": round(dist_sma, 1) if dist_sma is not None else None,
+        "patron_chartista": patron_chartista,
+        "fib_estado_str": fib_estado_str,
+        "tipo_piso_str": tipo_piso_str,
+        "tipo_techo_str": tipo_techo_str,
+        "soporte_usd": soporte_usd,
+        "resistencia_usd": resistencia_usd,
+        "stop_atr_usd": stop_atr_usd,
+        "fib_382_usd": fib_382_usd,
+        "fib_618_usd": fib_618_usd,
+        "fib_ext_1272_usd": fib_ext_1272_usd,
+        "rr_ratio": rr_ratio,
+        "entry_score": entry_score,
+        "entry_breakdown": entry_breakdown,
+        "checklist_entrada": checklist_entrada,
+        "checklist_ok": checklist_ok,
+        "chart_records": chart_records,
+    }
