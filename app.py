@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.19 - Tabla Datos Técnicos & Checklist 7 Pilares"
+APP_VERSION = "v20.20 - Datos Técnicos (Todo EMA + Wrap) & Checklist 6 Pilares"
 
 inyectar_css()
 st.markdown('''
@@ -896,16 +896,21 @@ def render_analisis_tecnico_independiente():
     pat_t = meta_g.get("patron_chartista", "-")
     fib_t = meta_g.get("fib_estado_str", "-")
 
-    d_ema21 = meta_g.get("dist_ema21")
-    ema21_u = meta_g.get("ema21_usd")
-    d_sma50 = meta_g.get("dist_sma50")
-    sma50_u = meta_g.get("sma50_usd")
-    if d_ema21 is not None and d_sma50 is not None:
-        ema_str = f"{d_ema21:+.1f}% (${ema21_u:,.2f})" if ema21_u else f"{d_ema21:+.1f}%"
-        sma50_str = f"{d_sma50:+.1f}% (${sma50_u:,.2f})" if sma50_u else f"{d_sma50:+.1f}%"
-        ema_sma_val = f"{ema_str} / {sma50_str}"
-    else:
-        ema_sma_val = "-"
+    def _fmt_ema_linea(etiqueta, dist_v, precio_v):
+        if dist_v is None:
+            return None
+        pos = "por encima" if dist_v >= 0 else "por debajo"
+        p_txt = f" (${precio_v:,.2f})" if precio_v is not None else ""
+        return f"El precio está {abs(dist_v):.1f}% {pos} de la {etiqueta}{p_txt}"
+
+    ema_lineas = [
+        _fmt_ema_linea("EMA 9d", meta_g.get("dist_ema9"), meta_g.get("ema9_usd")),
+        _fmt_ema_linea("EMA 21d", meta_g.get("dist_ema21"), meta_g.get("ema21_usd")),
+        _fmt_ema_linea("EMA 50d", meta_g.get("dist_sma50"), meta_g.get("sma50_usd")),
+        _fmt_ema_linea("EMA 200d", meta_g.get("dist_sma"), meta_g.get("ema200_usd")),
+    ]
+    ema_lineas = [x for x in ema_lineas if x]
+    ema_html_val = "<br>".join(ema_lineas) if ema_lineas else "-"
 
     d_ath = meta_g.get("dist_ath")
     ath_u = meta_g.get("ath_usd")
@@ -925,18 +930,29 @@ def render_analisis_tecnico_independiente():
     puntaje_val_str = f"{e_sc_g} / 100 — {brk_t}" if brk_t else f"{e_sc_g} / 100"
 
     datos_tec_rows = [
-        {"Indicador": "Precio Actual", "Valor": f"${p_act:,.2f}" if p_act is not None else "-"},
-        {"Indicador": "Tendencia Semanal", "Valor": tend_w},
-        {"Indicador": "Dist. EMA 21d / SMA 50d", "Valor": ema_sma_val},
-        {"Indicador": "Dist. Máx. Histórico (ATH)", "Valor": ath_val},
-        {"Indicador": "Patrón / Nivel Clave", "Valor": pat_t},
-        {"Indicador": "Fibonacci (Retroceso / Ext.)", "Valor": fib_t},
-        {"Indicador": "Piso / Techo (USD)", "Valor": piso_techo_val},
-        {"Indicador": "Ratio Riesgo / Beneficio", "Valor": rr_val_str},
-        {"Indicador": "Puntaje de Entrada", "Valor": puntaje_val_str},
+        ("Precio Actual", f"${p_act:,.2f}" if p_act is not None else "-"),
+        ("Tendencia Semanal", tend_w),
+        ("Distancia a EMAs", ema_html_val),
+        ("Dist. Máx. Histórico (ATH)", ath_val),
+        ("Patrón / Nivel Clave", pat_t),
+        ("Fibonacci (Retroceso / Ext.)", fib_t),
+        ("Piso / Techo (USD)", piso_techo_val),
+        ("Ratio Riesgo / Beneficio", rr_val_str),
+        ("Puntaje de Entrada", puntaje_val_str),
     ]
     st.markdown(f"**📊 Datos técnicos ({tk_activo})**")
-    st.dataframe(pd.DataFrame(datos_tec_rows), hide_index=True, use_container_width=True)
+    filas_html = "".join(
+        f"<tr><td style='padding:8px 12px; font-weight:600; color:#cbd5e1; width:28%; border-bottom:1px solid #2a2e39; vertical-align:top;'>{k}</td>"
+        f"<td style='padding:8px 12px; color:#e2e8f0; border-bottom:1px solid #2a2e39; white-space:normal; word-wrap:break-word; line-height:1.5;'>{v}</td></tr>"
+        for k, v in datos_tec_rows
+    )
+    st.markdown(
+        f"<table style='width:100%; border-collapse:collapse; background-color:#12161f; border:1px solid #2a2e39; border-radius:8px; overflow:hidden; margin-bottom:16px; font-size:0.88rem;'>"
+        f"<thead><tr style='background-color:#171b26;'><th style='text-align:left; padding:9px 12px; color:#8ba1b6; border-bottom:1px solid #2a2e39;'>Indicador</th>"
+        f"<th style='text-align:left; padding:9px 12px; color:#8ba1b6; border-bottom:1px solid #2a2e39;'>Valor</th></tr></thead>"
+        f"<tbody>{filas_html}</tbody></table>",
+        unsafe_allow_html=True
+    )
 
     chk_rows = meta_g.get("checklist_entrada", [])
     chk_ok = meta_g.get("checklist_ok", 0)
@@ -948,14 +964,14 @@ def render_analisis_tecnico_independiente():
     if recs:
         df_g = pd.DataFrame(recs)
         df_g["Fecha"] = pd.to_datetime(df_g["Fecha"])
-        cols_serie = [c for c in ["Precio", "EMA9", "EMA21", "SMA50", "SMA200"] if c in df_g.columns]
+        cols_serie = [c for c in ["Precio", "EMA9", "EMA21", "EMA50", "EMA200"] if c in df_g.columns]
         df_lines = df_g.melt(id_vars=["Fecha"], value_vars=cols_serie, var_name="Serie", value_name="Valor").dropna()
         escala_colores = alt.Scale(
-            domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+            domain=["Precio", "EMA9", "EMA21", "EMA50", "EMA200"],
             range=["#ffffff", "#2ecca6", "#ffd54f", "#ff6b6b", "#c084fc"]
         )
         escala_grosores = alt.Scale(
-            domain=["Precio", "EMA9", "EMA21", "SMA50", "SMA200"],
+            domain=["Precio", "EMA9", "EMA21", "EMA50", "EMA200"],
             range=[3.2, 1.7, 1.7, 1.7, 1.8]
         )
         base_price = alt.Chart(df_lines).mark_line().encode(
