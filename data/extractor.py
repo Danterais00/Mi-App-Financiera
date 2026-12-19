@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_19_datos_tecnicos_completo"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_20_todo_ema_sin_weinstein"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1642,15 +1642,17 @@ def analizar_ticker_tecnico_individual(ticker):
 
     ema9_s = close_s.ewm(span=9, adjust=False).mean()
     ema21_s = close_s.ewm(span=21, adjust=False).mean()
-    sma50_s = close_s.rolling(window=50).mean()
-    sma200_s = close_s.rolling(window=200).mean()
+    ema50_s = close_s.ewm(span=50, adjust=False).mean()
+    ema200_s = close_s.ewm(span=200, adjust=False).mean()
 
+    ema9_val = float(ema9_s.iloc[-1]) if len(close_s) >= 9 and pd.notna(ema9_s.iloc[-1]) else None
     ema21_val = float(ema21_s.iloc[-1]) if len(close_s) >= 21 and pd.notna(ema21_s.iloc[-1]) else None
     ema21_prev5 = float(ema21_s.iloc[-6]) if len(close_s) >= 26 and pd.notna(ema21_s.iloc[-6]) else None
-    sma50_val = float(sma50_s.iloc[-1]) if len(close_s) >= 50 and pd.notna(sma50_s.iloc[-1]) else None
-    sma50_prev10 = float(sma50_s.iloc[-11]) if len(close_s) >= 60 and pd.notna(sma50_s.iloc[-11]) else None
-    sma200_val = float(sma200_s.iloc[-1]) if len(close_s) >= 200 and pd.notna(sma200_s.iloc[-1]) else None
+    sma50_val = float(ema50_s.iloc[-1]) if len(close_s) >= 50 and pd.notna(ema50_s.iloc[-1]) else None
+    sma50_prev10 = float(ema50_s.iloc[-11]) if len(close_s) >= 60 and pd.notna(ema50_s.iloc[-11]) else None
+    sma200_val = float(ema200_s.iloc[-1]) if len(close_s) >= 200 and pd.notna(ema200_s.iloc[-1]) else None
 
+    dist_ema9 = ((p_actual / ema9_val) - 1.0) * 100.0 if (ema9_val and ema9_val > 0) else None
     dist_ema21 = ((p_actual / ema21_val) - 1.0) * 100.0 if (ema21_val and ema21_val > 0) else None
     dist_sma50 = ((p_actual / sma50_val) - 1.0) * 100.0 if (sma50_val and sma50_val > 0) else None
     dist_sma = ((p_actual / sma200_val) - 1.0) * 100.0 if (sma200_val and sma200_val > 0) else None
@@ -1664,11 +1666,11 @@ def analizar_ticker_tecnico_individual(ticker):
             sma30w_prev = float(sma30w_s.iloc[-5])
             pendiente_w = (sma30w_act / sma30w_prev) - 1.0 if sma30w_prev > 0 else 0.0
             if p_actual > sma30w_act and pendiente_w > 0.003:
-                tend_semanal = "Etapa 2: Alcista ▲"
+                tend_semanal = "Alcista ▲"
             elif p_actual < sma30w_act and pendiente_w < -0.003:
-                tend_semanal = "Etapa 4: Bajista ▼"
+                tend_semanal = "Bajista ▼"
             else:
-                tend_semanal = "Etapa 1/3: Lateral ●"
+                tend_semanal = "Lateral ●"
     except Exception:
         pass
 
@@ -1913,20 +1915,6 @@ def analizar_ticker_tecnico_individual(ticker):
         checklist_entrada.append({"Indicador": "DMI / ADX (14d)", "Valor Actual": f"+DI {di_plus_val:.1f} / -DI {di_minus_val:.1f} (ADX {adx_val:.0f})", "Situación": dmi_sit, "Interpretación": dmi_lec})
 
 
-    # Pilar 5: Tendencia Estructural (Precio vs. SMA 200d)
-    if sma200_val is not None and dist_sma is not None:
-        if p_actual > sma200_val:
-            sma_sit, sma_lec = "🟢 Coincide", f"Precio sobre su media de 200 ruedas ({dist_sma:+.1f}%): tendencia estructural alcista."
-            checklist_ok += 1
-        else:
-            sma_sit, sma_lec = "🔴 En contra", f"Precio bajo su media de 200 ruedas ({dist_sma:+.1f}%): tendencia estructural bajista."
-        checklist_entrada.append({
-            "Indicador": "Tendencia (SMA 200d)",
-            "Valor Actual": f"{dist_sma:+.1f}% vs SMA200",
-            "Situación": sma_sit,
-            "Interpretación": sma_lec
-        })
-
     # Pilar 6: Fuerza Relativa (6M vs SPY)
     if rs_spy_6m is not None:
         if rs_spy_6m > 0.0:
@@ -1972,8 +1960,8 @@ def analizar_ticker_tecnico_individual(ticker):
         "Precio": close_s.values,
         "EMA9": ema9_s.values,
         "EMA21": ema21_s.values,
-        "SMA50": sma50_s.values,
-        "SMA200": sma200_s.values,
+        "EMA50": ema50_s.values,
+        "EMA200": ema200_s.values,
         "RSI": rsi_series.values
     }).tail(252)
     for _, r_c in df_chart_src.iterrows():
@@ -1982,8 +1970,8 @@ def analizar_ticker_tecnico_individual(ticker):
             "Precio": round(float(r_c["Precio"]), 2),
             "EMA9": round(float(r_c["EMA9"]), 2) if pd.notna(r_c["EMA9"]) else None,
             "EMA21": round(float(r_c["EMA21"]), 2) if pd.notna(r_c["EMA21"]) else None,
-            "SMA50": round(float(r_c["SMA50"]), 2) if pd.notna(r_c["SMA50"]) else None,
-            "SMA200": round(float(r_c["SMA200"]), 2) if pd.notna(r_c["SMA200"]) else None,
+            "EMA50": round(float(r_c["EMA50"]), 2) if pd.notna(r_c["EMA50"]) else None,
+            "EMA200": round(float(r_c["EMA200"]), 2) if pd.notna(r_c["EMA200"]) else None,
             "RSI": round(float(r_c["RSI"]), 1) if pd.notna(r_c["RSI"]) else None,
         })
 
@@ -1993,11 +1981,14 @@ def analizar_ticker_tecnico_individual(ticker):
         "tend_semanal": tend_semanal,
         "dist_ath": round(dist_ath, 1) if dist_ath is not None else None,
         "ath_usd": round(ath, 2) if ath is not None else None,
-        "dist_sma": round(dist_sma, 1) if dist_sma is not None else None,
+        "dist_ema9": round(dist_ema9, 1) if dist_ema9 is not None else None,
+        "ema9_usd": round(ema9_val, 2) if ema9_val is not None else None,
         "dist_ema21": round(dist_ema21, 1) if dist_ema21 is not None else None,
         "ema21_usd": round(ema21_val, 2) if ema21_val is not None else None,
         "dist_sma50": round(dist_sma50, 1) if dist_sma50 is not None else None,
         "sma50_usd": round(sma50_val, 2) if sma50_val is not None else None,
+        "dist_sma": round(dist_sma, 1) if dist_sma is not None else None,
+        "ema200_usd": round(sma200_val, 2) if sma200_val is not None else None,
         "patron_chartista": patron_chartista,
         "fib_estado_str": fib_estado_str,
         "tipo_piso_str": tipo_piso_str,
