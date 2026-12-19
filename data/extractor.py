@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_17_tecnico_independiente"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_18_checklist_7_pilares"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1911,6 +1911,60 @@ def analizar_ticker_tecnico_individual(ticker):
         else:
             dmi_sit, dmi_lec = "🔴 En contra", f"-DI ({di_minus_val:.1f}) domina sobre +DI ({di_plus_val:.1f}) | ADX {adx_val:.0f}."
         checklist_entrada.append({"Indicador": "DMI / ADX (14d)", "Valor Actual": f"+DI {di_plus_val:.1f} / -DI {di_minus_val:.1f} (ADX {adx_val:.0f})", "Situación": dmi_sit, "Interpretación": dmi_lec})
+
+
+    # Pilar 5: Tendencia Estructural (Precio vs. SMA 200d)
+    if sma200_val is not None and dist_sma is not None:
+        if p_actual > sma200_val:
+            sma_sit, sma_lec = "🟢 Coincide", f"Precio sobre su media de 200 ruedas ({dist_sma:+.1f}%): tendencia estructural alcista."
+            checklist_ok += 1
+        else:
+            sma_sit, sma_lec = "🔴 En contra", f"Precio bajo su media de 200 ruedas ({dist_sma:+.1f}%): tendencia estructural bajista."
+        checklist_entrada.append({
+            "Indicador": "Tendencia (SMA 200d)",
+            "Valor Actual": f"{dist_sma:+.1f}% vs SMA200",
+            "Situación": sma_sit,
+            "Interpretación": sma_lec
+        })
+
+    # Pilar 6: Fuerza Relativa (6M vs SPY)
+    if rs_spy_6m is not None:
+        if rs_spy_6m > 0.0:
+            rs_sit, rs_lec = "🟢 Coincide", f"Supera al S&P 500 en los últimos 6 meses ({rs_spy_6m:+.1f}%): activo líder."
+            checklist_ok += 1
+        elif rs_spy_6m >= -5.0:
+            rs_sit, rs_lec = "🟡 Neutral", f"En línea o levemente rezagado vs S&P 500 ({rs_spy_6m:+.1f}%)."
+        else:
+            rs_sit, rs_lec = "🔴 Débil", f"Rinde por debajo del S&P 500 en 6 meses ({rs_spy_6m:+.1f}%)."
+        checklist_entrada.append({
+            "Indicador": "Fuerza Relativa (6M vs SPY)",
+            "Valor Actual": f"{rs_spy_6m:+.1f}%",
+            "Situación": rs_sit,
+            "Interpretación": rs_lec
+        })
+
+    # Pilar 7: OBV (On-Balance Volume vs media de 20 ruedas)
+    try:
+        if not vol_s.empty and len(close_s) >= 21 and len(vol_s) >= 21:
+            obv_dir = np.sign(close_s.diff()).fillna(0.0)
+            obv_s = (obv_dir * vol_s).cumsum()
+            obv_sma20 = obv_s.rolling(20).mean()
+            if pd.notna(obv_s.iloc[-1]) and pd.notna(obv_sma20.iloc[-1]):
+                if float(obv_s.iloc[-1]) > float(obv_sma20.iloc[-1]):
+                    obv_val_str = "Sobre SMA20"
+                    obv_sit, obv_lec = "🟢 Coincide", "El volumen acumulado supera su media de 20 ruedas (confirmación de acumulación)."
+                    checklist_ok += 1
+                else:
+                    obv_val_str = "Bajo SMA20"
+                    obv_sit, obv_lec = "🔴 No coincide", "El volumen acumulado todavía no supera su media de 20 ruedas."
+                checklist_entrada.append({
+                    "Indicador": "OBV (Acumulación 20d)",
+                    "Valor Actual": obv_val_str,
+                    "Situación": obv_sit,
+                    "Interpretación": obv_lec
+                })
+    except Exception:
+        pass
 
     chart_records = []
     df_chart_src = pd.DataFrame({
