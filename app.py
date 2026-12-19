@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.17 - Análisis Técnico Independiente & Top 5 Fundamental"
+APP_VERSION = "v20.18 - Checklist 7 Pilares & Análisis Técnico Independiente"
 
 inyectar_css()
 st.markdown('''
@@ -908,7 +908,7 @@ def render_analisis_tecnico_independiente():
     chk_rows = meta_g.get("checklist_entrada", [])
     chk_ok = meta_g.get("checklist_ok", 0)
     if chk_rows:
-        st.markdown(f"**🎯 Checklist de Entrada ({tk_activo}) — {chk_ok} / 4 señales coinciden**")
+        st.markdown(f"**🎯 Checklist de Entrada ({tk_activo}) — {chk_ok} / {len(chk_rows)} señales coinciden**")
         st.dataframe(pd.DataFrame(chk_rows), hide_index=True, use_container_width=True)
 
     recs = meta_g.get("chart_records", [])
@@ -1217,7 +1217,7 @@ else:
                 chk_rows = meta_g.get("checklist_entrada", [])
                 chk_ok = meta_g.get("checklist_ok", 0)
                 if chk_rows:
-                    st.markdown(f"**🎯 Checklist de Entrada ({tk_graf}) — {chk_ok} / 4 señales coinciden**")
+                    st.markdown(f"**🎯 Checklist de Entrada ({tk_graf}) — {chk_ok} / {len(chk_rows)} señales coinciden**")
                     st.dataframe(pd.DataFrame(chk_rows), hide_index=True, use_container_width=True)
 
                 recs = meta_g.get("chart_records", [])
