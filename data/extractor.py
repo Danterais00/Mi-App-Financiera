@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_20_todo_ema_sin_weinstein"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_21_tecnico_asesor_completo"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1606,6 +1606,84 @@ def descargar_datos_mercado(lista_tickers):
     return datos_fundamentales, datos_tecnicos, datos_revenue, datos_eps, analisis_completo
 
 
+
+SECTOR_TO_ETF = {
+    "Technology": "XLK",
+    "Information Technology": "XLK",
+    "Financial Services": "XLF",
+    "Financials": "XLF",
+    "Energy": "XLE",
+    "Healthcare": "XLV",
+    "Health Care": "XLV",
+    "Consumer Cyclical": "XLY",
+    "Consumer Discretionary": "XLY",
+    "Consumer Defensive": "XLP",
+    "Consumer Staples": "XLP",
+    "Industrials": "XLI",
+    "Basic Materials": "XLB",
+    "Materials": "XLB",
+    "Communication Services": "XLC",
+    "Utilities": "XLU",
+    "Real Estate": "XLRE",
+}
+
+def _calcular_wma(series, window):
+    """Media Móvil Ponderada (Weighted Moving Average)."""
+    if series is None or len(series) < window:
+        return pd.Series(index=series.index if series is not None else [], dtype=float)
+    weights = np.arange(1, window + 1, dtype=float)
+    w_sum = weights.sum()
+    return series.rolling(window).apply(lambda x: np.dot(x, weights) / w_sum, raw=True)
+
+def _calcular_max_drawdown(close_s):
+    """Calcula el máximo drawdown porcentual y el rango aproximado de fechas."""
+    if close_s is None or len(close_s) < 5:
+        return None, None, None
+    roll_max = close_s.cummax()
+    dd = (close_s / roll_max) - 1.0
+    min_dd = float(dd.min())
+    trough_date = dd.idxmin()
+    peak_date = close_s.loc[:trough_date].idxmax()
+    t_str = trough_date.strftime("%Y-%m") if hasattr(trough_date, "strftime") else str(trough_date)[:7]
+    p_str = peak_date.strftime("%Y-%m") if hasattr(peak_date, "strftime") else str(peak_date)[:7]
+    return round(min_dd * 100.0, 1), p_str, t_str
+
+def _calcular_fibo_ventana(df_h, dias_ventana, p_actual):
+    """Calcula retrocesos y extensiones de Fibonacci para una ventana dada (en ruedas)."""
+    sub = df_h.tail(dias_ventana) if dias_ventana else df_h
+    if sub is None or len(sub) < 20:
+        return None
+    lows = sub['Low'] if 'Low' in sub.columns else sub['Close']
+    highs = sub['High'] if 'High' in sub.columns else sub['Close']
+    sw_low = float(lows.min())
+    sw_high = float(highs.max())
+    rango = sw_high - sw_low
+    if rango <= 0 or sw_high <= 0:
+        return None
+    f382 = round(sw_high - 0.382 * rango, 2)
+    f500 = round(sw_high - 0.500 * rango, 2)
+    f618 = round(sw_high - 0.618 * rango, 2)
+    ext1272 = round(sw_high + 0.272 * rango, 2)
+    ext1618 = round(sw_high + 0.618 * rango, 2)
+    if abs(p_actual - f618) / p_actual <= 0.03:
+        estado = f"Zona Dorada 61.8% (${f618:,.2f})"
+    elif abs(p_actual - f500) / p_actual <= 0.03:
+        estado = f"Retroceso 50.0% (${f500:,.2f})"
+    elif abs(p_actual - f382) / p_actual <= 0.03:
+        estado = f"Retroceso 38.2% (${f382:,.2f})"
+    else:
+        estado = f"38.2%: ${f382:,.2f} | 50.0%: ${f500:,.2f} | 61.8%: ${f618:,.2f}"
+    return {
+        "low": round(sw_low, 2),
+        "high": round(sw_high, 2),
+        "f382": f382,
+        "f500": f500,
+        "f618": f618,
+        "ext1272": ext1272,
+        "ext1618": ext1618,
+        "estado": estado,
+    }
+
 @st.cache_data(ttl=1800, show_spinner=False)
 def analizar_ticker_tecnico_individual(ticker):
     """
@@ -1975,6 +2053,50 @@ def analizar_ticker_tecnico_individual(ticker):
             "RSI": round(float(r_c["RSI"]), 1) if pd.notna(r_c["RSI"]) else None,
         })
 
+    # --- NUEVOS CÁLCULOS v20.21 (WMA 200, Max Drawdown, Fibonacci Multi-Ventana y Sector ETF) ---
+    wma200_d_s = _calcular_wma(close_s, 200)
+    wma200_d_val = round(float(wma200_d_s.iloc[-1]), 2) if (len(wma200_d_s) >= 200 and pd.notna(wma200_d_s.iloc[-1])) else None
+    dist_wma200_d = round(((p_actual / wma200_d_val) - 1.0) * 100.0, 1) if (wma200_d_val and wma200_d_val > 0) else None
+
+    wma200_w_val = None
+    try:
+        close_w_all = close_s.resample('W-FRI').last().dropna()
+        if len(close_w_all) >= 200:
+            wma200_w_s = _calcular_wma(close_w_all, 200)
+            if pd.notna(wma200_w_s.iloc[-1]):
+                wma200_w_val = round(float(wma200_w_s.iloc[-1]), 2)
+    except Exception:
+        pass
+
+    dd_5y, dd_5y_peak, dd_5y_trough = _calcular_max_drawdown(close_s.tail(1260))
+    dd_hist, dd_hist_peak, dd_hist_trough = _calcular_max_drawdown(close_s)
+
+    fibo_ventanas = {
+        "18 meses": _calcular_fibo_ventana(df_h, 378, p_actual),
+        "3 años": _calcular_fibo_ventana(df_h, 756, p_actual),
+        "5 años": _calcular_fibo_ventana(df_h, 1260, p_actual),
+    }
+
+    sector_nombre = None
+    sector_etf = None
+    rs_sector_6m = None
+    sector_tendencia = None
+    try:
+        info_sec = accion.info or {}
+        sector_nombre = info_sec.get("sector")
+        sector_etf = SECTOR_TO_ETF.get(sector_nombre)
+        if sector_etf:
+            hist_sec = yf.Ticker(sector_etf, session=sesion).history(period="1y")['Close'].dropna()
+            if len(hist_sec) >= 126 and len(close_s) >= 126:
+                r6_act = (float(close_s.iloc[-1]) / float(close_s.iloc[-126])) - 1.0
+                r6_sec = (float(hist_sec.iloc[-1]) / float(hist_sec.iloc[-126])) - 1.0
+                rs_sector_6m = round((r6_act - r6_sec) * 100.0, 1)
+            if len(hist_sec) >= 200:
+                ema200_sec = float(hist_sec.ewm(span=200, adjust=False).mean().iloc[-1])
+                sector_tendencia = "Alcista ▲" if float(hist_sec.iloc[-1]) > ema200_sec else "Bajista ▼"
+    except Exception:
+        pass
+
     return {
         "ticker": ticker,
         "precio_actual": round(p_actual, 2),
@@ -1989,6 +2111,20 @@ def analizar_ticker_tecnico_individual(ticker):
         "sma50_usd": round(sma50_val, 2) if sma50_val is not None else None,
         "dist_sma": round(dist_sma, 1) if dist_sma is not None else None,
         "ema200_usd": round(sma200_val, 2) if sma200_val is not None else None,
+        "wma200_d_usd": wma200_d_val,
+        "dist_wma200_d": dist_wma200_d,
+        "wma200_w_usd": wma200_w_val,
+        "dd_5y": dd_5y,
+        "dd_5y_peak": dd_5y_peak,
+        "dd_5y_trough": dd_5y_trough,
+        "dd_hist": dd_hist,
+        "dd_hist_peak": dd_hist_peak,
+        "dd_hist_trough": dd_hist_trough,
+        "fibo_ventanas": fibo_ventanas,
+        "sector_nombre": sector_nombre,
+        "sector_etf": sector_etf,
+        "rs_sector_6m": rs_sector_6m,
+        "sector_tendencia": sector_tendencia,
         "patron_chartista": patron_chartista,
         "fib_estado_str": fib_estado_str,
         "tipo_piso_str": tipo_piso_str,
