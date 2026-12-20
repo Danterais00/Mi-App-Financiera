@@ -6,7 +6,7 @@ import altair as alt
 from streamlit_option_menu import option_menu
 
 from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
-from data.extractor import descargar_datos_mercado, analizar_ticker_tecnico_individual, escanear_checklist_cedears, CEDEAR_LIQUIDOS
+from data.extractor import descargar_datos_mercado, analizar_ticker_tecnico_individual, escanear_checklist_cedears, obtener_ranking_liquidez_cedears, CEDEAR_LIQUIDOS
 from models.calculators import calcular_puntajes
 from data.moat_ia import evaluar_moat_y_riesgos_ia
 from data.universo_byma import (
@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.23 - Screener Checklist con Filtro de Liquidez BYMA"
+APP_VERSION = "v20.24 - Screener Top 80 Dinámico (Liquidez 20 Ruedas + BYMA en Vivo)"
 
 inyectar_css()
 st.markdown('''
@@ -849,43 +849,75 @@ def render_noticias_cartera():
 @st.fragment
 def render_analisis_tecnico_independiente():
     st.header("📡 Análisis Técnico Independiente (Búsqueda Individual)")
-    with st.expander("🔎 Screener Checklist: CEDEARs más líquidos (≥ 5 / 6 en verde)", expanded=False):
-        st.caption(f"Escanea los {len(CEDEAR_LIQUIDOS)} CEDEARs más líquidos usando Yahoo Finance y muestra cuáles cumplen con el mínimo de señales en verde del Checklist de Entrada.")
-        c_sc1, c_sc2, c_sc3 = st.columns([1.4, 1.4, 1.0])
-        with c_sc1:
-            min_ok_sel = st.slider("Mínimo de criterios en verde:", min_value=1, max_value=6, value=5, key="slider_min_chk_cedears")
-        with c_sc2:
-            min_liq_sel = st.number_input("Liquidez mín. BYMA (M ARS):", min_value=0.0, max_value=5000.0, value=30.0, step=10.0, key="input_min_liq_cedears")
-        with c_sc3:
-            st.write("")
-            btn_scan = st.button("Escanear CEDEARs 🚀", type="primary", width="stretch", key="btn_scan_checklist_cedears")
+    with st.expander("🔎 Screener Checklist & Ranking de Liquidez BYMA (Top 80 · Promedio 20 Ruedas)", expanded=False):
+        tab_chk_sc, tab_liq_all = st.tabs([
+            "🎯 Escanear Checklist (Top 80 Líquidos)",
+            "💧 Todos los CEDEARs Operados (Ranking de Liquidez)"
+        ])
 
-        if btn_scan:
-            with st.spinner("Escaneando CEDEARs líquidos en Yahoo Finance y BYMA..."):
-                aprobados_sc, todos_sc = escanear_checklist_cedears(
-                    tuple(CEDEAR_LIQUIDOS),
-                    min_coincidencias=min_ok_sel,
-                    min_liquidez_ars_m=min_liq_sel
-                )
-                st.session_state["screener_chk_aprobados"] = aprobados_sc
-                st.session_state["screener_chk_todos"] = todos_sc
-                st.session_state["screener_chk_min"] = min_ok_sel
-                st.session_state["screener_chk_min_liq"] = min_liq_sel
+        with tab_chk_sc:
+            st.caption("Selecciona dinámicamente el Top 80 de CEDEARs con mayor volumen promedio en las últimas 20 ruedas hábiles en BYMA (funciona 24/7, incluso fines de semana) más volumen de hoy en vivo, y evalúa los 6 criterios del Checklist.")
+            c_sc1, c_sc2, c_sc3 = st.columns([1.4, 1.4, 1.0])
+            with c_sc1:
+                min_ok_sel = st.slider("Mínimo de criterios en verde:", min_value=1, max_value=6, value=5, key="slider_min_chk_cedears")
+            with c_sc2:
+                min_liq_sel = st.number_input("Liquidez mín. 20 ruedas (M ARS):", min_value=0.0, max_value=5000.0, value=30.0, step=10.0, key="input_min_liq_cedears")
+            with c_sc3:
+                st.write("")
+                btn_scan = st.button("Escanear Top 80 🚀", type="primary", width="stretch", key="btn_scan_checklist_cedears")
 
-        if "screener_chk_todos" in st.session_state:
-            aprobados_sc = st.session_state.get("screener_chk_aprobados", [])
-            todos_sc = st.session_state.get("screener_chk_todos", [])
-            min_used = st.session_state.get("screener_chk_min", 5)
-            min_liq_used = st.session_state.get("screener_chk_min_liq", 30.0)
-            cols_sc = ["Ticker", "Precio (USD)", "Liquidez BYMA (M ARS)", "Cumple", "Tendencia Semanal", "Puntaje Entrada", "Faltante(s)"]
-            if aprobados_sc:
-                st.success(f"{len(aprobados_sc)} de {len(todos_sc)} CEDEARs cumplen ≥ {min_used} / 6 en verde y ≥ ${min_liq_used:,.0f}M ARS de liquidez.")
-                st.dataframe(pd.DataFrame(aprobados_sc)[cols_sc], hide_index=True, use_container_width=True)
-            else:
-                st.warning(f"Ninguno de los {len(todos_sc)} CEDEARs evaluados alcanzó ≥ {min_used} / 6 en verde con ≥ ${min_liq_used:,.0f}M ARS de liquidez.")
-            if todos_sc:
-                with st.expander(f"Ver ranking completo ({len(todos_sc)} activos evaluados)", expanded=False):
-                    st.dataframe(pd.DataFrame(todos_sc)[cols_sc], hide_index=True, use_container_width=True)
+            if btn_scan:
+                with st.spinner("Calculando liquidez de 20 ruedas en BYMA y escaneando el Top 80 en Yahoo Finance..."):
+                    aprobados_sc, todos_sc, rueda_abierta_sc = escanear_checklist_cedears(
+                        top_n=80,
+                        min_coincidencias=min_ok_sel,
+                        min_liquidez_ars_m=min_liq_sel
+                    )
+                    st.session_state["screener_chk_aprobados"] = aprobados_sc
+                    st.session_state["screener_chk_todos"] = todos_sc
+                    st.session_state["screener_chk_min"] = min_ok_sel
+                    st.session_state["screener_chk_min_liq"] = min_liq_sel
+                    st.session_state["screener_chk_rueda"] = rueda_abierta_sc
+
+            if "screener_chk_todos" in st.session_state:
+                aprobados_sc = st.session_state.get("screener_chk_aprobados", [])
+                todos_sc = st.session_state.get("screener_chk_todos", [])
+                min_used = st.session_state.get("screener_chk_min", 5)
+                min_liq_used = st.session_state.get("screener_chk_min_liq", 30.0)
+                rueda_abierta_sc = st.session_state.get("screener_chk_rueda", False)
+                estado_mkt = "🟢 Rueda BYMA abierta (muestra Prom. 20d + Volumen Hoy)" if rueda_abierta_sc else "🕒 Mercado local cerrado / sin rueda hoy (filtrado por Promedio de 20 Ruedas en ARS)"
+                st.caption(estado_mkt)
+
+                cols_sc = ["Ticker", "Precio (USD)", "Prom. 20d (M ARS)", "Hoy BYMA (M ARS)", "Cumple", "Tendencia Semanal", "Puntaje Entrada", "Faltante(s)"]
+                if aprobados_sc:
+                    st.success(f"{len(aprobados_sc)} de {len(todos_sc)} CEDEARs del Top 80 cumplen ≥ {min_used} / 6 en verde y ≥ ${min_liq_used:,.0f}M ARS de liquidez.")
+                    st.dataframe(pd.DataFrame(aprobados_sc)[cols_sc], hide_index=True, use_container_width=True)
+                else:
+                    st.warning(f"Ninguno de los {len(todos_sc)} CEDEARs del Top 80 alcanzó ≥ {min_used} / 6 en verde con ≥ ${min_liq_used:,.0f}M ARS de liquidez.")
+                if todos_sc:
+                    with st.expander(f"Ver ranking técnico completo del Top {len(todos_sc)} evaluado", expanded=False):
+                        st.dataframe(pd.DataFrame(todos_sc)[cols_sc], hide_index=True, use_container_width=True)
+
+        with tab_liq_all:
+            st.caption("Consultá todos los CEDEARs con operatoria registrada antes de correr el análisis técnico, ordenados de mayor a menor por su liquidez promedio de las últimas 20 ruedas en millones de ARS.")
+            if st.button("Actualizar Ranking de Liquidez 💧", width="stretch", key="btn_ver_todos_operados_byma"):
+                with st.spinner("Consultando panel completo de BYMA y volumen promedio de 20 ruedas..."):
+                    ranking_all, rueda_all = obtener_ranking_liquidez_cedears()
+                    st.session_state["ranking_liquidez_all"] = ranking_all
+                    st.session_state["ranking_liquidez_rueda"] = rueda_all
+
+            if "ranking_liquidez_all" in st.session_state:
+                ranking_all = st.session_state.get("ranking_liquidez_all", [])
+                rueda_all = st.session_state.get("ranking_liquidez_rueda", False)
+                if ranking_all:
+                    msg_r = "🟢 Rueda BYMA en vivo" if rueda_all else "🕒 Fuera de rueda (ordenado por Promedio 20 Ruedas)"
+                    st.info(f"{msg_r} · **{len(ranking_all)} CEDEARs operados** detectados. Los primeros 80 conforman el **Top 80** del Screener.")
+                    cols_liq = ["#", "Ticker", "Empresa", "Prom. 20 Ruedas (M ARS)", "Hoy BYMA (M ARS)", "Precio CEDEAR (ARS)"]
+                    df_liq_all = pd.DataFrame(ranking_all)
+                    cols_liq_ok = [c for c in cols_liq if c in df_liq_all.columns]
+                    st.dataframe(df_liq_all[cols_liq_ok], hide_index=True, use_container_width=True)
+                else:
+                    st.warning("No se pudieron recuperar datos de liquidez en este momento.")
 
     st.caption("Ingresá un ticker manualmente (ej.: AAPL, NVDA, MSFT, GGAL, YPFD). Se normaliza automáticamente con el catálogo BYMA y usa una descarga liviana de precios (OHLCV).")
 
