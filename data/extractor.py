@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_21_tecnico_asesor_completo"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_23_screener_liquidez_byma"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -2142,3 +2142,74 @@ def analizar_ticker_tecnico_individual(ticker):
         "checklist_ok": checklist_ok,
         "chart_records": chart_records,
     }
+
+
+CEDEAR_LIQUIDOS = [
+    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "MELI",
+    "AMD", "AVGO", "NFLX", "GLOB", "PLTR", "VIST", "YPF", "PBR",
+    "XOM", "CVX", "JPM", "BAC", "BRK-B", "V", "MA", "NU",
+    "GGAL", "BMA", "KO", "PEP", "WMT", "COST", "MCD", "DIS",
+    "JNJ", "LLY", "UNH", "PFE", "VALE", "SPY", "QQQ"
+]
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def escanear_checklist_cedears(lista_tickers=None, min_coincidencias=5, min_liquidez_ars_m=0.0):
+    """
+    Escanea una lista de CEDEARs (por defecto CEDEAR_LIQUIDOS) usando
+    analizar_ticker_tecnico_individual() y cruza con BYMA para mostrar
+    'Liquidez BYMA (M ARS)' y filtrar por volumen diario mínimo (en millones de ARS).
+    """
+    tickers = list(lista_tickers) if lista_tickers else list(CEDEAR_LIQUIDOS)
+    try:
+        mapa_byma_live, ccl_mercado_live = obtener_cotizaciones_byma_cedears()
+    except Exception:
+        mapa_byma_live, ccl_mercado_live = {}, None
+
+    aprobados = []
+    todos = []
+
+    for tk in tickers:
+        try:
+            res = analizar_ticker_tecnico_individual(tk)
+            if not res:
+                continue
+            chk_rows = res.get("checklist_entrada", [])
+            ok = int(res.get("checklist_ok", 0))
+            total = len(chk_rows)
+            if total == 0:
+                continue
+
+            p_usd = res.get("precio_actual")
+            liq_ars_m = None
+            try:
+                cedear_info = calcular_metricas_cedear_local(tk, p_usd, mapa_byma_live, ccl_mercado_live)
+                if cedear_info and cedear_info.get("volumen_ars_m") is not None:
+                    liq_ars_m = round(float(cedear_info["volumen_ars_m"]), 1)
+            except Exception:
+                pass
+
+            verdes = [r["Indicador"] for r in chk_rows if str(r.get("Situación", "")).startswith("🟢")]
+            faltantes = [r["Indicador"] for r in chk_rows if not str(r.get("Situación", "")).startswith("🟢")]
+
+            fila = {
+                "Ticker": tk,
+                "Precio (USD)": p_usd,
+                "Liquidez BYMA (M ARS)": liq_ars_m,
+                "Cumple": f"{ok} / {total}",
+                "ok_num": ok,
+                "total_num": total,
+                "Tendencia Semanal": res.get("tend_semanal", "-"),
+                "Puntaje Entrada": res.get("entry_score", 0),
+                "Faltante(s)": ", ".join(faltantes) if faltantes else "Ninguno (6/6)",
+                "Aprobados (🟢)": ", ".join(verdes) if verdes else "-",
+            }
+            todos.append(fila)
+            cumple_liq = (min_liquidez_ars_m <= 0) or (liq_ars_m is not None and liq_ars_m >= float(min_liquidez_ars_m))
+            if ok >= int(min_coincidencias) and cumple_liq:
+                aprobados.append(fila)
+        except Exception:
+            continue
+
+    aprobados.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"]), reverse=True)
+    todos.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"]), reverse=True)
+    return aprobados, todos
