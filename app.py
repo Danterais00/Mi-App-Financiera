@@ -26,7 +26,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.20 - Datos Técnicos (Todo EMA + Wrap) & Checklist 6 Pilares"
+APP_VERSION = "v20.21 - Fibo Multi-Ventana, WMA 200, Max Drawdown & Contexto Sectorial"
 
 inyectar_css()
 st.markdown('''
@@ -929,15 +929,59 @@ def render_analisis_tecnico_independiente():
 
     puntaje_val_str = f"{e_sc_g} / 100 — {brk_t}" if brk_t else f"{e_sc_g} / 100"
 
+    fibo_ventanas = meta_g.get("fibo_ventanas") or {}
+    fibo_sel = st.radio(
+        "Ventana de Fibonacci:",
+        options=["18 meses", "3 años", "5 años"],
+        horizontal=True,
+        key="radio_fibo_ventana_indep"
+    )
+    fibo_obj = fibo_ventanas.get(fibo_sel)
+    fib_t_dyn = fibo_obj["estado"] if fibo_obj else fib_t
+
+    wma_d = meta_g.get("wma200_d_usd")
+    wma_w = meta_g.get("wma200_w_usd")
+    dist_wma_d = meta_g.get("dist_wma200_d")
+    wma_parts = []
+    if wma_d is not None and dist_wma_d is not None:
+        pos_w = "por encima" if dist_wma_d >= 0 else "por debajo"
+        wma_parts.append(f"Diaria: ${wma_d:,.2f} (precio {abs(dist_wma_d):.1f}% {pos_w})")
+    if wma_w is not None:
+        wma_parts.append(f"Semanal: ${wma_w:,.2f}")
+    wma_html_val = "<br>".join(wma_parts) if wma_parts else "-"
+
+    dd_5y = meta_g.get("dd_5y")
+    dd_hist = meta_g.get("dd_hist")
+    dd_parts = []
+    if dd_5y is not None:
+        dd_parts.append(f"5 años: {dd_5y:.1f}% ({meta_g.get('dd_5y_peak', '')} → {meta_g.get('dd_5y_trough', '')})")
+    if dd_hist is not None:
+        dd_parts.append(f"Histórico: {dd_hist:.1f}% ({meta_g.get('dd_hist_peak', '')} → {meta_g.get('dd_hist_trough', '')})")
+    dd_html_val = "<br>".join(dd_parts) if dd_parts else "-"
+
+    sec_nom = meta_g.get("sector_nombre")
+    sec_etf = meta_g.get("sector_etf")
+    sec_rs = meta_g.get("rs_sector_6m")
+    sec_tend = meta_g.get("sector_tendencia")
+    if sec_etf:
+        rs_txt = f" · Rel. 6M vs {sec_etf}: {sec_rs:+.1f}%" if sec_rs is not None else ""
+        t_txt = f" · Tendencia {sec_etf}: {sec_tend}" if sec_tend else ""
+        sec_val_str = f"{sec_nom} ({sec_etf}){t_txt}{rs_txt}"
+    else:
+        sec_val_str = "-"
+
     datos_tec_rows = [
         ("Precio Actual", f"${p_act:,.2f}" if p_act is not None else "-"),
         ("Tendencia Semanal", tend_w),
         ("Distancia a EMAs", ema_html_val),
+        ("WMA 200 (Ref. Ponderada)", wma_html_val),
         ("Dist. Máx. Histórico (ATH)", ath_val),
+        ("Max Drawdown (Ciclos)", dd_html_val),
         ("Patrón / Nivel Clave", pat_t),
-        ("Fibonacci (Retroceso / Ext.)", fib_t),
+        (f"Fibonacci ({fibo_sel})", fib_t_dyn),
         ("Piso / Techo (USD)", piso_techo_val),
         ("Ratio Riesgo / Beneficio", rr_val_str),
+        ("Contexto Sectorial (ETF)", sec_val_str),
         ("Puntaje de Entrada", puntaje_val_str),
     ]
     st.markdown(f"**📊 Datos técnicos ({tk_activo})**")
