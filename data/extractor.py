@@ -6,7 +6,7 @@ import yfinance as yf
 import pandas as pd
 import numpy as np
 import streamlit as st
-from data.universo_byma import obtener_cotizaciones_byma_cedears, calcular_metricas_cedear_local
+from data.universo_byma import obtener_cotizaciones_byma_cedears, calcular_metricas_cedear_local, obtener_universo_byma
 
 try:
     from curl_cffi import requests as curl_requests
@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_23_screener_liquidez_byma"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_24_top80_liquidez_20d_y_hoy"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -2145,30 +2145,215 @@ def analizar_ticker_tecnico_individual(ticker):
 
 
 CEDEAR_LIQUIDOS = [
-    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "MELI",
-    "AMD", "AVGO", "NFLX", "GLOB", "PLTR", "VIST", "YPF", "PBR",
-    "XOM", "CVX", "JPM", "BAC", "BRK-B", "V", "MA", "NU",
-    "GGAL", "BMA", "KO", "PEP", "WMT", "COST", "MCD", "DIS",
-    "JNJ", "LLY", "UNH", "PFE", "VALE", "SPY", "QQQ"
+    # ETFs líderes y sectoriales
+    "SPY", "QQQ", "GLD", "EWZ", "IBIT", "DIA", "IWM", "XLE", "XLF", "XLK", "XLV", "ARKK", "EEM", "FXI",
+    # Big Tech, IA y Semiconductores
+    "AAPL", "MSFT", "NVDA", "GOOGL", "AMZN", "META", "TSLA", "MELI", "PLTR", "AMD", "AVGO", "NFLX",
+    "TSM", "INTC", "MU", "QCOM", "ASML", "ORCL", "CRM", "ADBE", "CSCO", "IBM", "GLOB", "SHOP", "UBER",
+    # Cripto-acciones, Pagos y Fintech
+    "COIN", "MSTR", "NU", "V", "MA", "PYPL", "XYZ",
+    # Energía, Petróleo y Minería
+    "VIST", "YPF", "PBR", "XOM", "CVX", "SLB", "OXY", "TEN", "GOLD", "PAAS", "HMY", "VALE", "RIO", "FCX",
+    # Bancos y Financieras Internacionales
+    "JPM", "BAC", "C", "WFC", "GS", "MS", "BRK-B", "SCHW", "ITUB", "BBD",
+    # Consumo, Salud e Industria
+    "KO", "PEP", "WMT", "COST", "MCD", "DIS", "PG", "NKE", "SBUX", "BABA", "NIO", "JD", "BIDU",
+    "JNJ", "LLY", "UNH", "PFE", "ABBV", "MRK", "AZN", "CAT", "BA", "GE", "DE"
 ]
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def escanear_checklist_cedears(lista_tickers=None, min_coincidencias=5, min_liquidez_ars_m=0.0):
+MAPA_TICKER_BYMA_LOCAL = {
+    "BRK-B": "BRKB.BA",
+    "XYZ": "SQ.BA",
+}
+
+def _a_simbolo_ba(tk_usd):
+    tk_u = str(tk_usd).upper().strip()
+    if tk_u.endswith(".BA"):
+        return tk_u
+    if tk_u in MAPA_TICKER_BYMA_LOCAL:
+        return MAPA_TICKER_BYMA_LOCAL[tk_u]
+    return f"{tk_u.replace('-', '')}.BA"
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def _calcular_liquidez_20d_ba(tupla_tickers_usd):
     """
-    Escanea una lista de CEDEARs (por defecto CEDEAR_LIQUIDOS) usando
-    analizar_ticker_tecnico_individual() y cruza con BYMA para mostrar
-    'Liquidez BYMA (M ARS)' y filtrar por volumen diario mínimo (en millones de ARS).
+    Calcula la liquidez promedio diaria de las últimas 20 ruedas hábiles en BYMA (en millones de ARS)
+    descargando en bloque los tickers .BA desde Yahoo Finance (Precio Close ARS * Volumen Nominal / 1e6).
+    Funciona los 7 días de la semana (incluso fines de semana y feriados).
     """
-    tickers = list(lista_tickers) if lista_tickers else list(CEDEAR_LIQUIDOS)
+    if not tupla_tickers_usd:
+        return {}
+    mapa_ba_to_usd = {}
+    simbolos_ba = []
+    for tk in tupla_tickers_usd:
+        s_ba = _a_simbolo_ba(tk)
+        mapa_ba_to_usd[s_ba] = tk
+        simbolos_ba.append(s_ba)
+
+    liq_20d_map = {}
+    chunk_size = 45
+    for i in range(0, len(simbolos_ba), chunk_size):
+        lote = simbolos_ba[i:i + chunk_size]
+        try:
+            df_dl = yf.download(
+                lote,
+                period="2mo",
+                interval="1d",
+                group_by="ticker",
+                progress=False,
+                threads=True,
+                auto_adjust=False
+            )
+            if df_dl is None or df_dl.empty:
+                continue
+
+            if isinstance(df_dl.columns, pd.MultiIndex):
+                niveles_0 = set(df_dl.columns.get_level_values(0))
+                for s_ba in lote:
+                    if s_ba not in niveles_0:
+                        continue
+                    sub = df_dl[s_ba].dropna(subset=["Close", "Volume"]).tail(20)
+                    if sub.empty:
+                        continue
+                    vol_efectivo = (pd.to_numeric(sub["Close"], errors="coerce") * pd.to_numeric(sub["Volume"], errors="coerce")).dropna()
+                    vol_pos = vol_efectivo[vol_efectivo > 0]
+                    if len(vol_pos) >= 3:
+                        liq_20d_map[mapa_ba_to_usd[s_ba]] = round(float(vol_pos.mean()) / 1e6, 2)
+            else:
+                if len(lote) == 1 and "Close" in df_dl.columns and "Volume" in df_dl.columns:
+                    sub = df_dl.dropna(subset=["Close", "Volume"]).tail(20)
+                    vol_efectivo = (pd.to_numeric(sub["Close"], errors="coerce") * pd.to_numeric(sub["Volume"], errors="coerce")).dropna()
+                    vol_pos = vol_efectivo[vol_efectivo > 0]
+                    if len(vol_pos) >= 3:
+                        liq_20d_map[mapa_ba_to_usd[lote[0]]] = round(float(vol_pos.mean()) / 1e6, 2)
+        except Exception:
+            continue
+
+    return liq_20d_map
+
+def _extraer_vol_hoy_ars_m(tk_usd, mapa_byma_live, ccl_mercado_live):
+    """Extrae el volumen operado HOY en BYMA (en millones de ARS) sin requerir precio en USD."""
+    if not mapa_byma_live:
+        return None, None
+    # 1) Intento vía helper oficial
+    try:
+        info_c = calcular_metricas_cedear_local(tk_usd, 100.0, mapa_byma_live, ccl_mercado_live)
+        if info_c and info_c.get("volumen_ars_m") is not None:
+            return round(float(info_c["volumen_ars_m"]), 2), info_c.get("precio_ars")
+    except Exception:
+        pass
+
+    # 2) Intento directo sobre diccionario crudo de BYMA
+    claves_posibles = [tk_usd, tk_usd.replace("-", ""), f"{tk_usd}D"]
+    for k in claves_posibles:
+        item = mapa_byma_live.get(k)
+        if isinstance(item, dict):
+            p_ars = item.get("precio_ars") or item.get("price") or item.get("ultimo") or item.get("close")
+            for vk in ("volumen_ars_m", "vol_ars_m"):
+                if item.get(vk) is not None:
+                    return round(float(item[vk]), 2), p_ars
+            for vk in ("volumen_ars", "turnover", "volume_ars", "monto", "efectivo"):
+                if item.get(vk) is not None:
+                    return round(float(item[vk]) / 1e6, 2), p_ars
+    return None, None
+
+@st.cache_data(ttl=900, show_spinner=False)
+def obtener_ranking_liquidez_cedears():
+    """
+    Construye la tabla completa de todos los CEDEARs operados combinando:
+    - Volumen Hoy en BYMA (en vivo cuando hay rueda abierta)
+    - Liquidez Promedio 20 Ruedas en ARS (vía .BA en Yahoo Finance, disponible 24/7)
+    Devuelve: (lista_operados_ordenada, rueda_abierta_bool)
+    """
+    try:
+        universo, _ = obtener_universo_byma()
+        catalogo_cedears = {
+            u["ticker"]: u.get("nombre", u["ticker"])
+            for u in universo
+            if u.get("tipo") == "CEDEAR → USD" and not str(u.get("ticker", "")).endswith(".BA")
+        }
+    except Exception:
+        catalogo_cedears = {}
+
+    for tk in CEDEAR_LIQUIDOS:
+        if tk not in catalogo_cedears and not tk.endswith(".BA"):
+            catalogo_cedears[tk] = tk
+
     try:
         mapa_byma_live, ccl_mercado_live = obtener_cotizaciones_byma_cedears()
     except Exception:
         mapa_byma_live, ccl_mercado_live = {}, None
 
+    vol_hoy_por_tk = {}
+    precio_ars_por_tk = {}
+    candidatos = set(CEDEAR_LIQUIDOS)
+
+    # Revisar todo el catálogo BYMA para capturar cualquier CEDEAR operado hoy
+    for tk in list(catalogo_cedears.keys()):
+        v_hoy, p_ars = _extraer_vol_hoy_ars_m(tk, mapa_byma_live, ccl_mercado_live)
+        if v_hoy is not None and v_hoy > 0:
+            vol_hoy_por_tk[tk] = v_hoy
+            if p_ars:
+                precio_ars_por_tk[tk] = round(float(p_ars), 2)
+            candidatos.add(tk)
+
+    rueda_abierta = len(vol_hoy_por_tk) >= 10
+
+    # Para calcular promedio 20 ruedas tomamos los líderes históricos + los top 130 operados hoy
+    top_hoy_tks = [
+        k for k, _ in sorted(vol_hoy_por_tk.items(), key=lambda item: item[1], reverse=True)[:130]
+    ]
+    pool_20d = tuple(sorted(set(CEDEAR_LIQUIDOS) | set(top_hoy_tks)))
+    liq_20d_map = _calcular_liquidez_20d_ba(pool_20d)
+
+    todos_tks = set(vol_hoy_por_tk.keys()) | set(liq_20d_map.keys())
+    ranking = []
+    for tk in todos_tks:
+        v_20d = liq_20d_map.get(tk)
+        v_hoy = vol_hoy_por_tk.get(tk)
+        # Criterio maestro de ordenamiento y filtro: Promedio 20 ruedas (consistencia) con fallback a Hoy
+        liq_ref = v_20d if (v_20d is not None and v_20d > 0) else (v_hoy or 0.0)
+        if liq_ref <= 0 and (v_hoy is None or v_hoy <= 0):
+            continue
+        ranking.append({
+            "Ticker": tk,
+            "Empresa": catalogo_cedears.get(tk, tk),
+            "Precio CEDEAR (ARS)": precio_ars_por_tk.get(tk),
+            "Prom. 20 Ruedas (M ARS)": v_20d,
+            "Hoy BYMA (M ARS)": v_hoy,
+            "liq_ref_m": round(float(liq_ref), 2),
+        })
+
+    ranking.sort(
+        key=lambda x: (
+            x["Prom. 20 Ruedas (M ARS)"] if x["Prom. 20 Ruedas (M ARS)"] is not None else -1.0,
+            x["Hoy BYMA (M ARS)"] if x["Hoy BYMA (M ARS)"] is not None else -1.0,
+        ),
+        reverse=True
+    )
+    for idx, item in enumerate(ranking, start=1):
+        item["#"] = idx
+
+    return ranking, rueda_abierta
+
+@st.cache_data(ttl=1800, show_spinner=False)
+def escanear_checklist_cedears(top_n=80, min_coincidencias=5, min_liquidez_ars_m=30.0):
+    """
+    Toma el Top N (por defecto Top 80) de CEDEARs más líquidos según el promedio de 20 ruedas
+    (y operatoria en vivo en BYMA), ejecuta analizar_ticker_tecnico_individual() sobre cada uno
+    y filtra los que cumplen >= min_coincidencias en verde y >= min_liquidez_ars_m (en Prom. 20d o Hoy).
+    """
+    ranking_liq, rueda_abierta = obtener_ranking_liquidez_cedears()
+    seleccion_top = ranking_liq[:int(top_n)] if ranking_liq else [
+        {"Ticker": tk, "Prom. 20 Ruedas (M ARS)": None, "Hoy BYMA (M ARS)": None, "liq_ref_m": 0.0}
+        for tk in CEDEAR_LIQUIDOS[:int(top_n)]
+    ]
+
     aprobados = []
     todos = []
 
-    for tk in tickers:
+    for item_liq in seleccion_top:
+        tk = item_liq["Ticker"]
         try:
             res = analizar_ticker_tecnico_individual(tk)
             if not res:
@@ -2180,13 +2365,9 @@ def escanear_checklist_cedears(lista_tickers=None, min_coincidencias=5, min_liqu
                 continue
 
             p_usd = res.get("precio_actual")
-            liq_ars_m = None
-            try:
-                cedear_info = calcular_metricas_cedear_local(tk, p_usd, mapa_byma_live, ccl_mercado_live)
-                if cedear_info and cedear_info.get("volumen_ars_m") is not None:
-                    liq_ars_m = round(float(cedear_info["volumen_ars_m"]), 1)
-            except Exception:
-                pass
+            v_20d = item_liq.get("Prom. 20 Ruedas (M ARS)")
+            v_hoy = item_liq.get("Hoy BYMA (M ARS)")
+            liq_eval = max(v_20d or 0.0, v_hoy or 0.0)
 
             verdes = [r["Indicador"] for r in chk_rows if str(r.get("Situación", "")).startswith("🟢")]
             faltantes = [r["Indicador"] for r in chk_rows if not str(r.get("Situación", "")).startswith("🟢")]
@@ -2194,7 +2375,8 @@ def escanear_checklist_cedears(lista_tickers=None, min_coincidencias=5, min_liqu
             fila = {
                 "Ticker": tk,
                 "Precio (USD)": p_usd,
-                "Liquidez BYMA (M ARS)": liq_ars_m,
+                "Prom. 20d (M ARS)": v_20d,
+                "Hoy BYMA (M ARS)": v_hoy,
                 "Cumple": f"{ok} / {total}",
                 "ok_num": ok,
                 "total_num": total,
@@ -2204,12 +2386,13 @@ def escanear_checklist_cedears(lista_tickers=None, min_coincidencias=5, min_liqu
                 "Aprobados (🟢)": ", ".join(verdes) if verdes else "-",
             }
             todos.append(fila)
-            cumple_liq = (min_liquidez_ars_m <= 0) or (liq_ars_m is not None and liq_ars_m >= float(min_liquidez_ars_m))
+
+            cumple_liq = (float(min_liquidez_ars_m) <= 0.0) or (liq_eval >= float(min_liquidez_ars_m))
             if ok >= int(min_coincidencias) and cumple_liq:
                 aprobados.append(fila)
         except Exception:
             continue
 
-    aprobados.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"]), reverse=True)
-    todos.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"]), reverse=True)
-    return aprobados, todos
+    aprobados.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"], x["Prom. 20d (M ARS)"] or 0.0), reverse=True)
+    todos.sort(key=lambda x: (x["ok_num"], x["Puntaje Entrada"], x["Prom. 20d (M ARS)"] or 0.0), reverse=True)
+    return aprobados, todos, rueda_abierta
