@@ -4,6 +4,7 @@ import pandas as pd
 
 
 def calcular_rsi_wilder(close: pd.Series, period: int = 14) -> pd.Series:
+    """RSI de Wilder con manejo explicito de series planas y ventanas cortas."""
     s = pd.to_numeric(close, errors="coerce").astype(float)
     if s.empty or period <= 0:
         return pd.Series(dtype=float, index=s.index)
@@ -43,6 +44,7 @@ def calcular_ema(series: pd.Series, span: int) -> pd.Series:
 
 
 def calcular_rvol_previo(volume: pd.Series, window: int = 20) -> pd.Series:
+    """RVOL usando el promedio previo desplazado (shift(1)) para evitar fuga de datos."""
     v = pd.to_numeric(volume, errors="coerce").astype(float)
     if window <= 0:
         raise ValueError("window debe ser mayor que 0")
