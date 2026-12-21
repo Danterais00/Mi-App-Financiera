@@ -11,3 +11,6 @@ __pycache__/
 
 # Bases de datos locales temporales
 *.db
+
+# Secretos locales de Streamlit
+.streamlit/secrets.toml
