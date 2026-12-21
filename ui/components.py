@@ -1,5 +1,6 @@
 import streamlit as st
 import pandas as pd
+from data.security_helpers import escapar_texto_ui, validar_url_segura, validar_tamano_archivo
 
 def inyectar_css():
     st.markdown("""
@@ -110,3 +111,24 @@ def formatear_moneda(n):
     if num >= 1e12: return f"{p}{num/1e12:.2f}T"
     if num >= 1e9: return f"{p}{num/1e9:.2f}B"
     return f"{p}{num/1e6:.2f}M" if num >= 1e6 else f"{p}{num:,.2f}"
+
+def renderizar_logo_seguro(url: object, alt_text: str, clase_css: str = "company-logo") -> str:
+    """Devuelve un <img> escapado solo si la URL es http/https válida."""
+    url_valida = validar_url_segura(url)
+    if not url_valida:
+        return ""
+    return (
+        f'<img src="{escapar_texto_ui(url_valida)}" '
+        f'alt="{escapar_texto_ui(alt_text)}" '
+        f'class="{escapar_texto_ui(clase_css)}" />'
+    )
+
+def validar_archivo_subido_ui(uploaded_file, max_bytes: int | None = None) -> tuple[bool, str]:
+    """Valida tamaño y presencia de un archivo subido en Streamlit."""
+    if uploaded_file is None:
+        return False, "No se seleccionó ningún archivo."
+    tam = getattr(uploaded_file, "size", None)
+    ok = validar_tamano_archivo(tam, max_bytes) if max_bytes is not None else validar_tamano_archivo(tam)
+    if not ok:
+        return False, "El archivo supera el tamaño máximo permitido o tiene un tamaño inválido."
+    return True, "OK"
