@@ -5,7 +5,8 @@ import pandas as pd
 import altair as alt
 from streamlit_option_menu import option_menu
 
-from ui.components import inyectar_css, TOOLTIPS, formatear_moneda
+from ui.components import inyectar_css, TOOLTIPS, formatear_moneda, renderizar_logo_seguro, validar_archivo_subido_ui
+from data.security_helpers import escapar_texto_ui, validar_url_segura
 from data.extractor import descargar_datos_mercado, analizar_ticker_tecnico_individual, escanear_checklist_cedears, obtener_ranking_liquidez_cedears, CEDEAR_LIQUIDOS
 from models.calculators import calcular_puntajes
 from data.moat_ia import evaluar_moat_y_riesgos_ia
@@ -26,7 +27,7 @@ from data.news import (
     obtener_renta_fija_argentina
 )
 
-APP_VERSION = "v20.25 - Auditoría Completa, Top 80 Dinámico & Perfil ETF"
+APP_VERSION = "v20.27 - Integración Gradual, Seguridad UI & Sin fast_info"
 
 inyectar_css()
 st.markdown('''
@@ -497,7 +498,12 @@ def render_inicio_seleccion():
             key="uploader_cartera"
         )
         if archivo_subido is not None:
-            detectados = parsear_archivo_cartera(archivo_subido, locales_set)
+            archivo_ok, motivo_arch = validar_archivo_subido_ui(archivo_subido)
+            if not archivo_ok:
+                st.warning(motivo_arch)
+                detectados = []
+            else:
+                detectados = parsear_archivo_cartera(archivo_subido, locales_set)
             if detectados:
                 if st.button(f"📥 Cargar {len(detectados)} tickers del archivo", width="stretch", key="btn_cargar_archivo"):
                     _sincronizar_estado_seleccion(detectados, resetear_editor=True)
@@ -834,10 +840,18 @@ def render_noticias_cartera():
                 if headlines:
                     st.markdown(f"#### 🔵 {ticker}")
                     for h in headlines:
+                        link_ok = validar_url_segura(h.get('link', ''))
+                        titulo_seg = escapar_texto_ui(h.get('titulo', ''))
+                        fecha_seg = escapar_texto_ui(h.get('fecha', ''))
+                        enlace_html = (
+                            f"<a href='{escapar_texto_ui(link_ok)}' target='_blank' rel='noopener noreferrer' style='color: #e2e8f0; text-decoration: none; font-weight: 600; font-size: 0.95rem;'>{titulo_seg}</a>"
+                            if link_ok else
+                            f"<span style='color: #e2e8f0; font-weight: 600; font-size: 0.95rem;'>{titulo_seg}</span>"
+                        )
                         st.markdown((
                             f"<div style='background-color: #171b26; padding: 12px; border-radius: 6px; border-left: 4px solid #4d8bf0; margin-bottom:10px;'>"
-                            f"<a href='{h['link']}' target='_blank' style='color: #e2e8f0; text-decoration: none; font-weight: 600; font-size: 0.95rem;'>{h['titulo']}</a>"
-                            f"<p style='margin: 5px 0 0 0; color: #8ba1b6; font-size: 0.75rem;'>{h['fecha']}</p>"
+                            f"{enlace_html}"
+                            f"<p style='margin: 5px 0 0 0; color: #8ba1b6; font-size: 0.75rem;'>{fecha_seg}</p>"
                             f"</div>"
                         ), unsafe_allow_html=True)
                     st.write("")
