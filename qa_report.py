@@ -2,6 +2,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+
 def main():
     root = Path(__file__).resolve().parent
     cmd = [sys.executable, "-m", "pytest", "-v", "--tb=short"]
@@ -15,6 +16,7 @@ def main():
     report_path.write_text(contenido, encoding="utf-8")
     print(contenido)
     return proc.returncode
+
 
 if __name__ == "__main__":
     raise SystemExit(main())
