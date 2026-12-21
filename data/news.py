@@ -1,4 +1,5 @@
 import os
+import html
 import requests
 import feedparser
 import yfinance as yf
@@ -139,8 +140,14 @@ def obtener_renta_fija_argentina():
                 if spec:
                     try:
                         dias_rest = (datetime.strptime(spec["vto"], "%Y-%m-%d") - hoy).days
+                        vtf = float(spec.get("vtf") or 0)
                         if dias_rest and dias_rest > 0:
                             plazo_str = f"{dias_rest}d ({spec['vto']})"
+                            if vtf > precio and precio > 0:
+                                tem_val = ((vtf / precio) ** (30.0 / dias_rest) - 1.0) * 100.0
+                                tna_val = ((vtf / precio - 1.0) * (365.0 / dias_rest)) * 100.0
+                                tem_str = f"{tem_val:.2f}%"
+                                tna_str = f"{tna_val:.2f}%"
                     except Exception:
                         pass
 
@@ -592,14 +599,17 @@ def obtener_datos_gics():
     return sorted(ds, key=lambda x: x["Score"], reverse=True)
 
 def _normalizar_div_yield_merval(raw_dy):
-    """Corrige escala de div_yield en datos_criticos.json (ej. 865.0 -> 8.65%)."""
+    """Corrige escala de div_yield en datos_criticos.json (ej. 798.0 -> 7.98%, 32.0 -> 0.32%)."""
     if raw_dy is None:
         return 0.0
     try:
         val = float(raw_dy)
         if val <= 0:
             return 0.0
-        while val > 35.0:
+        if val > 100.0:
+            while val > 25.0:
+                val = val / 100.0
+        elif val > 25.0:
             val = val / 100.0
         return round(val, 2)
     except Exception:
@@ -691,7 +701,7 @@ def obtener_noticias_acciones(tickers):
     for t in tickers[:6]:
         try:
             feed = feedparser.parse(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US")
-            n[t] = [{"titulo": e.title, "link": e.link, "fecha": e.published} for e in feed.entries[:3]]
+            n[t] = [{"titulo": html.escape(str(e.title)), "link": html.escape(str(e.link)), "fecha": html.escape(str(e.published))} for e in feed.entries[:3]]
         except: n[t] = []
     return n
 

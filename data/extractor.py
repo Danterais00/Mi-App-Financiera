@@ -420,7 +420,7 @@ def _calcular_div_yield_fiel(accion, info, p_actual, fv_div_yield=None):
     return fv_div_yield
 
 @st.cache_data(ttl=21600, show_spinner=False)
-def _descargar_datos_cached(lista_tickers, _schema_version="v20_24_top80_liquidez_20d_y_hoy"):
+def _descargar_datos_cached(lista_tickers, _schema_version="v20_25_auditoria_completa"):
     datos_fundamentales = []
     datos_tecnicos = []
     datos_revenue = []
@@ -1927,7 +1927,7 @@ def analizar_ticker_tecnico_individual(ticker):
     except Exception:
         pass
 
-    pts_tend = 23.0 if (sma200_val and sma50_val and p_actual > sma200_val and sma50_val > sma200_val) else (18.0 if (sma200_val and p_actual > sma200_val) else 8.0)
+    pts_tend = 30.0 if (sma200_val and sma50_val and p_actual > sma200_val and sma50_val > sma200_val and (dist_ema21 is None or -3.5 <= dist_ema21 <= 3.5)) else (23.0 if (sma200_val and sma50_val and p_actual > sma200_val and sma50_val > sma200_val) else (18.0 if (sma200_val and p_actual > sma200_val) else 8.0))
     pts_mom = 21.0 if (32.0 <= rsi_val <= 48.0) else (19.0 if rsi_val < 32.0 else (15.0 if rsi_val <= 62.0 else (9.0 if rsi_val <= 70.0 else 3.0)))
     if "Alcista" in macd_estado:
         pts_mom = min(25.0, pts_mom + 4.0)
