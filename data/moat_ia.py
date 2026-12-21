@@ -1,6 +1,7 @@
 import os
 import json
 import streamlit as st
+from data.security_helpers import escapar_texto_ui
 
 @st.cache_data(ttl=43200, show_spinner=False)
 def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=""):
@@ -43,8 +44,12 @@ def evaluar_moat_y_riesgos_ia(ticker, empresa, sector_info="", metricas_resumen=
             "gemini-3-pro-preview",
             "gemini-2.5-pro"
         ]
-        evidencia_txt = f"\nEvidencia financiera auditada: {metricas_resumen}" if metricas_resumen else ""
-        prompt = f"""Actúa como analista institucional senior de renta variable. Evalúa la empresa {empresa} (Ticker: {ticker}) {sector_info}.{evidencia_txt}
+        empresa_segura = escapar_texto_ui(empresa)
+        ticker_seguro = escapar_texto_ui(ticker)
+        sector_seguro = escapar_texto_ui(sector_info)
+        evidencia_segura = escapar_texto_ui(metricas_resumen) if metricas_resumen else ""
+        evidencia_txt = f"\nEvidencia financiera auditada: {evidencia_segura}" if evidencia_segura else ""
+        prompt = f"""Actúa como analista institucional senior de renta variable. Evalúa la empresa {empresa_segura} (Ticker: {ticker_seguro}) {sector_seguro}.{evidencia_txt}
 Sustenta tu análisis en la evidencia financiera provista (no inventes cifras).
 Responde ÚNICAMENTE con un objeto JSON válido con exactamente estas 4 claves (en español, conciso y directo, máximo 25 palabras por campo):
 - "moat": "Fuerte", "Moderado" o "Débil"

@@ -6,6 +6,7 @@ import yfinance as yf
 import streamlit as st
 import io
 from concurrent.futures import ThreadPoolExecutor
+from data.security_helpers import escapar_texto_ui, validar_tamano_archivo
 
 try:
     from curl_cffi import requests as curl_requests
@@ -623,17 +624,16 @@ def _autoclasificar_ticker_nuevo(ticker):
     except Exception:
         pass
 
-    # 2. Verificación silenciosa mediante fast_info (sin llamadas a quoteSummary que generan 401/404 en log)
+    # 2. Fallback silencioso sin fast_info (evita DeprecationWarning de yfinance)
     try:
-        fi = yf.Ticker(ticker, session=sesion).fast_info
-        qtype = str(getattr(fi, "quote_type", "") or "").upper()
-        if qtype == "ETF":
+        hist_chk = yf.Ticker(ticker, session=sesion).history(period="5d")
+        if hist_chk is not None and not hist_chk.empty:
             return {
                 "ticker": ticker,
-                "nombre": f"{ticker} ETF (CEDEAR)",
+                "nombre": f"{ticker} (CEDEAR BYMA)",
                 "tipo": "CEDEAR → USD",
-                "sector": "ETFs",
-                "_ok": True
+                "sector": "Otros CEDEARs BYMA",
+                "_ok": False
             }
     except Exception:
         pass
@@ -817,8 +817,13 @@ def parsear_archivo_cartera(uploaded_file, locales_set=None):
     """Lee archivos CSV, TXT o Excel (.xlsx/.xls) exportados de brokers o tablas oficiales."""
     if uploaded_file is None:
         return []
-    nombre = uploaded_file.name.lower()
+    tam_archivo = getattr(uploaded_file, "size", None)
+    if tam_archivo is not None and not validar_tamano_archivo(tam_archivo):
+        return []
+    nombre = str(getattr(uploaded_file, "name", "")).lower()
     raw_bytes = uploaded_file.read()
+    if not validar_tamano_archivo(len(raw_bytes)):
+        return []
     tickers_detectados = []
 
     try:
