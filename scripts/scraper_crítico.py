@@ -162,7 +162,22 @@ def obtener_macro_arg_critica():
     except: pass
     datos["ccl_var_1m"], datos["ccl_var_3m"] = obtener_tendencia_ccl()
     
-    # 6. Tasas (BADLAR, TNA Plazo Fijo 30D y TAMAR)
+    # 6. Tasas (BCRA v4.0 Monetarias con fallback a datos.gob.ar / argentinadatos)
+    def _bcra_tasa_scr(var_id):
+        try:
+            rv = requests.get(f"https://api.bcra.gob.ar/estadisticas/v4.0/Monetarias/{var_id}?limit=2", headers=HEADERS, verify=False, timeout=8)
+            if rv.status_code == 200:
+                res = rv.json().get("results", [])
+                if res and res[0].get("detalle"):
+                    val = res[0]["detalle"][0].get("valor")
+                    if val is not None:
+                        return round(float(val), 2)
+        except Exception:
+            pass
+        return None
+    datos["tasa_badlar"] = _bcra_tasa_scr(7)
+    datos["tasa_tna"] = _bcra_tasa_scr(12)
+    datos["tasa_tamar"] = _bcra_tasa_scr(44)
     try:
         rb = requests.get("https://apis.datos.gob.ar/series/api/series/?ids=89.2_TS_INTELAR_0_D_20&limit=5&sort=desc&format=json", timeout=8)
         if rb.status_code == 200:
@@ -329,7 +344,10 @@ def extraer_merval(ccl_var_1m=None, ccl_venta=None):
                         "precio": round(float(p), 2),
                         "pe": round(float(pe_raw), 2) if isinstance(pe_raw, (int, float)) else None,
                         "pbv": round(float(pb_raw), 2) if isinstance(pb_raw, (int, float)) else None,
-                        "div_yield": round(float(div_raw) * 100, 2) if isinstance(div_raw, (int, float)) else 0.0,
+                        "div_yield": (
+                            round(float(div_raw) * 100, 2) if (isinstance(div_raw, (int, float)) and 0 < float(div_raw) <= 0.35)
+                            else (round(float(div_raw), 2) if (isinstance(div_raw, (int, float)) and 0 < float(div_raw) <= 35.0) else 0.0)
+                        ),
                         "volumen_pesos_m": vol_pesos_m,
                         "volumen_usd_k": vol_usd_k,
                         "var_1m": v1, "var_1m_usd": v1_usd, "var_6m": v6
