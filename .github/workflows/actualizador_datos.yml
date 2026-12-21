@@ -14,7 +14,7 @@ jobs:
 
     steps:
       - name: 📥 Clonar repositorio
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
       - name: 🐍 Configurar Python
         uses: actions/setup-python@v4
@@ -23,7 +23,7 @@ jobs:
 
       - name: 📦 Instalar librerías
         run: |
-          pip install requests beautifulsoup4 pandas yfinance
+          pip install requests beautifulsoup4 pandas yfinance curl-cffi
 
       - name: 🚀 Ejecutar Scraper
         run: python scripts/scraper_crítico.py
