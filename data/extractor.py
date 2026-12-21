@@ -7,6 +7,8 @@ import pandas as pd
 import numpy as np
 import streamlit as st
 from data.universo_byma import obtener_cotizaciones_byma_cedears, calcular_metricas_cedear_local, obtener_universo_byma
+from models.technicals import calcular_rsi_wilder, calcular_sma, calcular_ema, calcular_rvol_previo
+from data.security_helpers import escapar_texto_ui, validar_url_segura
 
 try:
     from curl_cffi import requests as curl_requests
@@ -878,10 +880,11 @@ def _descargar_datos_cached(lista_tickers, _schema_version="v20_25_auditoria_com
             website = info.get('website')
             if website and isinstance(website, str):
                 domain = website.split('//')[-1].split('/')[0].replace('www.', '')
-        logo_url = (
-            f"https://www.google.com/s2/favicons?domain={domain}&sz=128"
+        logo_candidato = (
+            f"https://www.google.com/s2/favicons?domain={escapar_texto_ui(domain)}&sz=128"
             if domain else "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
         )
+        logo_url = validar_url_segura(logo_candidato) or "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128"
 
         cedear_info = calcular_metricas_cedear_local(ticker, p_actual, mapa_byma_live, ccl_mercado_live) if not ticker.endswith(".BA") else None
         datos_fundamentales.append({

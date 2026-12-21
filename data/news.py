@@ -1,5 +1,6 @@
 import os
 import html
+from data.security_helpers import escapar_texto_ui, validar_url_segura
 import requests
 import feedparser
 import yfinance as yf
@@ -701,7 +702,17 @@ def obtener_noticias_acciones(tickers):
     for t in tickers[:6]:
         try:
             feed = feedparser.parse(f"https://feeds.finance.yahoo.com/rss/2.0/headline?s={t}&region=US&lang=en-US")
-            n[t] = [{"titulo": html.escape(str(e.title)), "link": html.escape(str(e.link)), "fecha": html.escape(str(e.published))} for e in feed.entries[:3]]
+            entradas_seguras = []
+            for e in feed.entries[:3]:
+                link_seguro = validar_url_segura(getattr(e, "link", ""))
+                if not link_seguro:
+                    continue
+                entradas_seguras.append({
+                    "titulo": escapar_texto_ui(getattr(e, "title", "")),
+                    "link": escapar_texto_ui(link_seguro),
+                    "fecha": escapar_texto_ui(getattr(e, "published", "")),
+                })
+            n[t] = entradas_seguras
         except: n[t] = []
     return n
 
