@@ -2,7 +2,7 @@ from __future__ import annotations
 import html
 from urllib.parse import urlparse
 
-MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024  # 5 MB
 
 
 def escapar_texto_ui(valor: object) -> str:
