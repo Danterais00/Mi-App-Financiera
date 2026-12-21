@@ -13,6 +13,20 @@ def _v(val):
 # PERFILES SECTORIALES (Define reglas eliminatorias y métricas aplicables)
 # ==============================================================================
 PERFILES_SECTOR = {
+    "ETFs": {
+        "es_financiero": False,
+        "es_etf": True,
+        "roic_min": None,
+        "op_margin_min": None,
+        "cash_conv_min": None,
+        "int_cov_min": None,
+        "deuda_ebitda_max_def": None,
+        "deuda_ebitda_max_agr": None,
+        "curr_ratio_min": None,
+        "roe_min": None,
+        "roa_min": None,
+        "dilucion_max": None,
+    },
     "Financiero": {
         "es_financiero": True,
         "roic_min": None,
@@ -241,6 +255,15 @@ def evaluar_embudo_3_niveles(df_fun, lista_tickers, modo_estrategia, mapa_sector
 
         sector = mapa_sectores.get(t) or d.get("Sector") or "General"
         perfil = _obtener_perfil_sector(sector)
+        if perfil.get("es_etf") or sector == "ETFs":
+            descartados.append({
+                "Ticker": t,
+                "Empresa": d.get("Empresa", t),
+                "Sector": sector,
+                "Nivel": "Excluido (ETF)",
+                "Motivo": "ℹ️ Instrumento ETF — no aplica embudo contable empresarial (evaluar por Análisis Técnico)."
+            })
+            continue
         es_fin = perfil["es_financiero"]
 
         # =========================================================
